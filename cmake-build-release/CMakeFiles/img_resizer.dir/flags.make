@@ -11,7 +11,7 @@ CUDA_FLAGS = -O3 -DNDEBUG -std=c++17 "--generate-code=arch=compute_75,code=[comp
 
 CXX_DEFINES = 
 
-CXX_INCLUDES = -I/home/fbi168/CLionProjects/img_resizer/include -isystem /usr/include/opencv4
+CXX_INCLUDES = -I/home/fbi168/CLionProjects/img_resizer -I/home/fbi168/CLionProjects/img_resizer/include -isystem /usr/include/opencv4
 
 CXX_FLAGS = -O3 -DNDEBUG -std=gnu++20
 

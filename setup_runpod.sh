@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Setup and build on a Lambda instance. Run from the project root: ./setup_lambda.sh
+# Setup and build on a RunPod pod (runs as root). Run from the project root: ./setup_runpod.sh
 set -euo pipefail
 
-sudo apt-get update
-sudo apt-get install -y libopencv-dev cmake
+# CUDA toolkit may be installed but not on PATH.
+export PATH=/usr/local/cuda/bin:$PATH
+
+apt-get update
+apt-get install -y libopencv-dev cmake
 
 # Check GPU and CUDA toolkit.
 nvidia-smi
+if ! command -v nvcc > /dev/null; then
+    echo "nvcc not found: install the CUDA toolkit (e.g. apt-get install -y cuda-toolkit-12-8)"
+    exit 1
+fi
 nvcc --version
 
 # Save the hardware info for the report.

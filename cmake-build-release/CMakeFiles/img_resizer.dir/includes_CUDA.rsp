@@ -1,1 +1,1 @@
--I/home/fbi168/CLionProjects/img_resizer/include -isystem /usr/include/opencv4
+-I/home/fbi168/CLionProjects/img_resizer -I/home/fbi168/CLionProjects/img_resizer/include -isystem /usr/include/opencv4

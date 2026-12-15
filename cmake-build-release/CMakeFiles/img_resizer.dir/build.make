@@ -97,10 +97,25 @@ CMakeFiles/img_resizer.dir/src/img_resizer_sequential.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/img_resizer.dir/src/img_resizer_sequential.cpp.s"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/fbi168/CLionProjects/img_resizer/src/img_resizer_sequential.cpp -o CMakeFiles/img_resizer.dir/src/img_resizer_sequential.cpp.s
 
+CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: CMakeFiles/img_resizer.dir/flags.make
+CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: CMakeFiles/img_resizer.dir/includes_CUDA.rsp
+CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: /home/fbi168/CLionProjects/img_resizer/src/img_resizer_parallel.cu
+CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: CMakeFiles/img_resizer.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles --progress-num=$(CMAKE_PROGRESS_3) "Building CUDA object CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o"
+	/usr/bin/nvcc -forward-unknown-to-host-compiler $(CUDA_DEFINES) $(CUDA_INCLUDES) $(CUDA_FLAGS) -MD -MT CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o -MF CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o.d -x cu -c /home/fbi168/CLionProjects/img_resizer/src/img_resizer_parallel.cu -o CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o
+
+CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CUDA source to CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.i"
+	$(CMAKE_COMMAND) -E cmake_unimplemented_variable CMAKE_CUDA_CREATE_PREPROCESSED_SOURCE
+
+CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CUDA source to assembly CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.s"
+	$(CMAKE_COMMAND) -E cmake_unimplemented_variable CMAKE_CUDA_CREATE_ASSEMBLY_SOURCE
+
 CMakeFiles/img_resizer.dir/bench/experiments.cpp.o: CMakeFiles/img_resizer.dir/flags.make
 CMakeFiles/img_resizer.dir/bench/experiments.cpp.o: /home/fbi168/CLionProjects/img_resizer/bench/experiments.cpp
 CMakeFiles/img_resizer.dir/bench/experiments.cpp.o: CMakeFiles/img_resizer.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles --progress-num=$(CMAKE_PROGRESS_3) "Building CXX object CMakeFiles/img_resizer.dir/bench/experiments.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Building CXX object CMakeFiles/img_resizer.dir/bench/experiments.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/img_resizer.dir/bench/experiments.cpp.o -MF CMakeFiles/img_resizer.dir/bench/experiments.cpp.o.d -o CMakeFiles/img_resizer.dir/bench/experiments.cpp.o -c /home/fbi168/CLionProjects/img_resizer/bench/experiments.cpp
 
 CMakeFiles/img_resizer.dir/bench/experiments.cpp.i: cmake_force
@@ -114,7 +129,7 @@ CMakeFiles/img_resizer.dir/bench/experiments.cpp.s: cmake_force
 CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o: CMakeFiles/img_resizer.dir/flags.make
 CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o: /home/fbi168/CLionProjects/img_resizer/bench/benchmark.cpp
 CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o: CMakeFiles/img_resizer.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Building CXX object CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Building CXX object CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o -MF CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o.d -o CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o -c /home/fbi168/CLionProjects/img_resizer/bench/benchmark.cpp
 
 CMakeFiles/img_resizer.dir/bench/benchmark.cpp.i: cmake_force
@@ -125,37 +140,22 @@ CMakeFiles/img_resizer.dir/bench/benchmark.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/img_resizer.dir/bench/benchmark.cpp.s"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/fbi168/CLionProjects/img_resizer/bench/benchmark.cpp -o CMakeFiles/img_resizer.dir/bench/benchmark.cpp.s
 
-CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: CMakeFiles/img_resizer.dir/flags.make
-CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: CMakeFiles/img_resizer.dir/includes_CUDA.rsp
-CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: /home/fbi168/CLionProjects/img_resizer/src/img_resizer_parallel.cu
-CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o: CMakeFiles/img_resizer.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Building CUDA object CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o"
-	/usr/bin/nvcc -forward-unknown-to-host-compiler $(CUDA_DEFINES) $(CUDA_INCLUDES) $(CUDA_FLAGS) -MD -MT CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o -MF CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o.d -x cu -c /home/fbi168/CLionProjects/img_resizer/src/img_resizer_parallel.cu -o CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o
-
-CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.i: cmake_force
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CUDA source to CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.i"
-	$(CMAKE_COMMAND) -E cmake_unimplemented_variable CMAKE_CUDA_CREATE_PREPROCESSED_SOURCE
-
-CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.s: cmake_force
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CUDA source to assembly CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.s"
-	$(CMAKE_COMMAND) -E cmake_unimplemented_variable CMAKE_CUDA_CREATE_ASSEMBLY_SOURCE
-
 # Object files for target img_resizer
 img_resizer_OBJECTS = \
 "CMakeFiles/img_resizer.dir/main.cpp.o" \
 "CMakeFiles/img_resizer.dir/src/img_resizer_sequential.cpp.o" \
+"CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o" \
 "CMakeFiles/img_resizer.dir/bench/experiments.cpp.o" \
-"CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o" \
-"CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o"
+"CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o"
 
 # External object files for target img_resizer
 img_resizer_EXTERNAL_OBJECTS =
 
 img_resizer: CMakeFiles/img_resizer.dir/main.cpp.o
 img_resizer: CMakeFiles/img_resizer.dir/src/img_resizer_sequential.cpp.o
+img_resizer: CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o
 img_resizer: CMakeFiles/img_resizer.dir/bench/experiments.cpp.o
 img_resizer: CMakeFiles/img_resizer.dir/bench/benchmark.cpp.o
-img_resizer: CMakeFiles/img_resizer.dir/src/img_resizer_parallel.cu.o
 img_resizer: CMakeFiles/img_resizer.dir/build.make
 img_resizer: /usr/lib/x86_64-linux-gnu/libopencv_stitching.so.4.6.0
 img_resizer: /usr/lib/x86_64-linux-gnu/libopencv_alphamat.so.4.6.0
