@@ -15,7 +15,7 @@ AxisTable create_table(int n_in, int n_out) {
         table.offset.push_back((int)table.w.size());
 
         for (int j = start; j < end; j++) {
-            double overlap = std::min((j + 1) * n_out, (i+1) * n_in) - std::max(j * n_out, i * n_in);
+            float overlap = std::min((j + 1) * n_out, (i+1) * n_in) - std::max(j * n_out, i * n_in);
             table.w.push_back(overlap / n_in);
         }
     }

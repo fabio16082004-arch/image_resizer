@@ -1,0 +1,8 @@
+//
+// Created by fbi168 on 11/12/26.
+//
+
+#ifndef IMG_RESIZER_BENCHMARK_H
+#define IMG_RESIZER_BENCHMARK_H
+
+#endif //IMG_RESIZER_BENCHMARK_H
