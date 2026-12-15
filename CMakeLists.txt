@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
+
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 75)
+endif()
+
 project(img_resizer LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 20)
