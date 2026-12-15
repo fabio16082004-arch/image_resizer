@@ -5,7 +5,7 @@
 #include "bench/experiments.h"
 
 const std::vector<std::string> EXPERIMENTS = {
-    "robustness"
+    "speedup_naive", "profile_phases"
 };
 
 bool is_valid(const std::string& name) {
@@ -23,8 +23,10 @@ void print_usage(const char* program) {
 }
 
 void run_experiment(const std::string& name) {
-    if (name == "robustness") {
-        run_robustness();
+    if (name == "profile_phases") {
+        run_profile_phases();
+    }else if (name == "speedup_naive") {
+        run_speedup_naive();
     } else {
         std::cerr << "Experiment not implemented: " << name << "\n";
     }

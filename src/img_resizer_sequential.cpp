@@ -1,64 +1,54 @@
-#include <vector>
-#include <cmath>
 //
 // Created by fbi168 on 09/12/26.
 //
 #include "img_resizer.h"
-AxisTable create_table(int n_in, int n_out) {
-    AxisTable table;
 
-    for (int i = 0; i < n_out; i++) {
-        int start = i * n_in / n_out;
-        int end = ((i + 1) * n_in + n_out - 1) / n_out;
-        table.start.push_back(start);
-        table.count.push_back(end - start);
-        table.offset.push_back((int)table.w.size());
-
-        for (int j = start; j < end; j++) {
-            float overlap = std::min((j + 1) * n_out, (i+1) * n_in) - std::max(j * n_out, i * n_in);
-            table.w.push_back(overlap / n_in);
-        }
-    }
-    return table;
-}
-
-cv::Mat reduce_width(const cv::Mat& img, const AxisTable& t) {
-    int n_out = (int)t.start.size();
+cv::Mat reduce_width(const cv::Mat& img, int w_target) {
+    const int n_in = img.cols, n_out = w_target;
     cv::Mat tmp(img.rows, n_out, CV_32FC3);
+
     for (int i = 0; i < img.rows; i++) {
         for (int j = 0; j < n_out; j++) {
-            for (int c = 0; c < 3; c++) {
-                float acc = 0.f;
-                for (int k = 0; k < t.count[j]; k++)
-                        acc += t.w[t.offset[j] + k] * img.at<cv::Vec3b>(i, t.start[j] + k)[c];
-                tmp.at<cv::Vec3f>(i, j)[c] = acc;
+            const int start = j * n_in / n_out;
+            const int end = ((j + 1) * n_in + n_out - 1) / n_out;
+
+            cv::Vec3f acc(0.f, 0.f, 0.f);
+            for (int k = start; k < end; k++) {
+                const float w = weight(j, k, n_in, n_out);
+                const cv::Vec3b& p = img.at<cv::Vec3b>(i, k);
+                acc[0] += w * p[0];
+                acc[1] += w * p[1];
+                acc[2] += w * p[2];
             }
+            tmp.at<cv::Vec3f>(i, j) = acc;
         }
     }
     return tmp;
 }
 
-cv::Mat get_reduced_image(const cv::Mat& tmp, const AxisTable& t) {
-    int m_out = (int)t.start.size();
-    cv::Mat dst(m_out, tmp.cols, CV_8UC3);
-    for (int i = 0; i < m_out; i++) {
-        for (int j = 0; j < tmp.cols; j++) {
-            for (int c = 0; c < 3; c++) {
-                float acc = 0.f;
-                for (int k = 0; k < t.count[i]; k++)
-                    acc += t.w[t.offset[i] + k] * tmp.at<cv::Vec3f>(t.start[i] + k, j)[c];
-                dst.at<cv::Vec3b>(i, j)[c] = cv::saturate_cast<uchar>(acc);
+cv::Mat reduce_height(const cv::Mat& tmp, int h_target) {
+    const int n_in = tmp.rows, n_out = h_target;
+    cv::Mat dst(n_out, tmp.cols, CV_8UC3);
+
+    for (int i = 0; i < n_out; i++) {
+        const int start = i * n_in / n_out;
+        const int end = ((i + 1) * n_in + n_out - 1) / n_out;
+
+        for (int c = 0; c < tmp.cols; c++) {
+            cv::Vec3f acc(0.f, 0.f, 0.f);
+            for (int k = start; k < end; k++) {
+                const float w = weight(i, k, n_in, n_out);
+                acc += w * tmp.at<cv::Vec3f>(k, c);
             }
+            dst.at<cv::Vec3b>(i, c) = cv::Vec3b(cv::saturate_cast<uchar>(acc[0]),
+                                                cv::saturate_cast<uchar>(acc[1]),
+                                                cv::saturate_cast<uchar>(acc[2]));
         }
     }
     return dst;
 }
 
 cv::Mat reduce_image(const cv::Mat& img, int w_target, int h_target) {
-    AxisTable R = create_table(img.cols, w_target);
-    AxisTable L = create_table(img.rows, h_target);
-
-    cv::Mat tmp = reduce_width(img, R);
-    cv::Mat dst = get_reduced_image(tmp, L);
-    return dst;
+    cv::Mat tmp = reduce_width(img, w_target);
+    return reduce_height(tmp, h_target);
 }

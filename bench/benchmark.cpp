@@ -1,5 +1,84 @@
 //
-// Created by fbi168 on 11/12/26.
+// Timing functions and statistics used by the experiments.
 //
 
+#include <cmath>
+#include <algorithm>
+#include <numeric>
+#include <chrono>
+#include <sstream>
+#include <iomanip>
+#include "img_resizer.h"
 #include "benchmark.h"
+
+Stats compute_stats(std::vector<double> v) {
+    Stats s;
+    if (v.empty()) return s;
+
+    std::sort(v.begin(), v.end());
+    s.min = v.front();
+    s.max = v.back();
+    s.median = v[v.size() / 2];
+    s.mean = std::accumulate(v.begin(), v.end(), 0.0) / v.size();
+
+    double sq = 0.0;
+    for (double x : v) sq += (x - s.mean) * (x - s.mean);
+    s.std = (v.size() > 1) ? std::sqrt(sq / (v.size() - 1)) : 0.0;
+    return s;
+}
+
+std::string mean_std(const Stats& s) {
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(2) << s.mean << " ± " << s.std;
+    return os.str();
+}
+
+// Times of the three phases: [0] weight tables, [1] horizontal pass, [2] vertical pass.
+std::vector<double> get_time_sequential_separated(const cv::Mat& img, const int& w_target, const int& h_target) {
+    std::vector<double> times;
+
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat tmp = reduce_width(img, w_target);
+    auto t1 = std::chrono::steady_clock::now();
+    times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+
+    t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_height(tmp, h_target);
+    t1 = std::chrono::steady_clock::now();
+    times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+
+    return times;
+}
+
+double get_time_sequential(const cv::Mat& img, const int& w_target, const int& h_target) {
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_image(img, w_target, h_target);
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+std::vector<double> get_time_sequential_parallel_naive(const cv::Mat& img, const int& w_target, const int& h_target) {
+    std::vector<double> times;
+
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat tmp = reduce_width(img, w_target);
+    auto t1 = std::chrono::steady_clock::now();
+    times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+
+    t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_height(tmp, h_target);
+    t1 = std::chrono::steady_clock::now();
+    times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+
+    return times;
+}
+
+double get_time_parallel_naive(const cv::Mat& img, const int& w_target, const int& h_target) {
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_image_parallel_naive(img, w_target, h_target);
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+
+

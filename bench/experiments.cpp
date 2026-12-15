@@ -1,68 +1,124 @@
 //
 // Created by fbi168 on 09/12/26.
 //
-#include "experiments.h"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 #include <opencv2/opencv.hpp>
-//ROBUSTNESS
-static void check_axis_robustness(const AxisTable& t, int n_in, const std::string& axis) {
-    std::vector<double> total(n_in);
-    const double eps = 1e-9;
-    const double expected = (double)t.start.size() / n_in;
+#include "experiments.h"
+#include "benchmark.h"
+static const int N_PROFILE_IMAGES = 100;
+static const int WARMUP_RUNS = 2;
+static const int TIMED_RUNS = 10;
+static const int PROFILE_W = 224, PROFILE_H = 224;
+namespace fs = std::filesystem;
+static const std::string DIV2K_DIR = "archive_div2k/DIV2K_valid_HR";
+static const std::string RESULTS_DIR = "results";
 
-    for (int i = 0; i < (int)t.start.size(); i++) {
-        for (int j = 0; j < t.count[i]; j++) {
-            total[t.start[i] + j] += t.w[t.offset[i] + j];
+static std::vector<std::string> list_images(const std::string& dir, int n) {
+    std::vector<std::string> files;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        std::string ext = entry.path().extension().string();
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
+            files.push_back(entry.path().string());
+    }
+    std::sort(files.begin(), files.end());
+    if ((int)files.size() > n) files.resize(n);
+    return files;
+}
+
+void run_profile_phases() {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    // One vector per phase, collecting all timed runs on all images.
+    std::vector<double> tables, width, height, total;
+
+    for (const std::string& file : files) {
+        cv::Mat img = cv::imread(file, cv::IMREAD_COLOR);
+        if (img.empty())
+            throw std::runtime_error("Cannot read image " + file);
+
+        // Warm-up runs, not measured.
+        for (int r = 0; r < WARMUP_RUNS; r++)
+            get_time_sequential_separated(img, PROFILE_W, PROFILE_H);
+
+        for (int r = 0; r < TIMED_RUNS; r++) {
+            std::vector<double> t = get_time_sequential_separated(img, PROFILE_W, PROFILE_H);
+            tables.push_back(t[0]);
+            width.push_back(t[1]);
+            height.push_back(t[2]);
+            total.push_back(t[0] + t[1] + t[2]);
         }
     }
 
-    for (int u = 0; u < n_in; u++) {
-        if (total[u] == 0.0)
-            throw std::runtime_error(axis + ": input pixel " + std::to_string(u) +
-                                     " not covered: total weight equal to 0");
+    Stats s_tables = compute_stats(tables);
+    Stats s_width = compute_stats(width);
+    Stats s_height = compute_stats(height);
+    Stats s_total = compute_stats(total);
 
-        if (std::abs(total[u] - expected) > eps)
-            throw std::runtime_error(axis + ": input pixel " + std::to_string(u) +
-                                     " has total weight " + std::to_string(total[u]) +
-                                     ", expected " + std::to_string(expected));
+    std::cout << "Sequential phases on " << files.size() << " DIV2K images -> "
+              << PROFILE_W << "x" << PROFILE_H << " (" << TIMED_RUNS << " runs each, ms)\n"
+              << std::fixed << std::setprecision(1)
+              << "  tables:          " << mean_std(s_tables)
+              << "  (" << 100.0 * s_tables.mean / s_total.mean << "%)\n"
+              << "  horizontal pass: " << mean_std(s_width)
+              << "  (" << 100.0 * s_width.mean / s_total.mean << "%)\n"
+              << "  vertical pass:   " << mean_std(s_height)
+              << "  (" << 100.0 * s_height.mean / s_total.mean << "%)\n"
+              << "  total:           " << mean_std(s_total)
+              << "  median: " << s_total.median << std::defaultfloat << std::endl;
+}
+
+void run_speedup_naive() {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<double> seq_times, par_times;
+    double max_diff = 0.0;
+
+    for (const std::string& file : files) {
+        cv::Mat img = cv::imread(file, cv::IMREAD_COLOR);
+        if (img.empty())
+            throw std::runtime_error("Cannot read image " + file);
+
+        // Correctness: the CUDA output must match the sequential one (max diff <= 1).
+        cv::Mat seq = reduce_image(img, PROFILE_W, PROFILE_H);
+        cv::Mat par = reduce_image_parallel_naive(img, PROFILE_W, PROFILE_H);
+        max_diff = std::max(max_diff, cv::norm(seq, par, cv::NORM_INF));
+
+        // Warm-up runs, not measured (the first CUDA call also initializes the context).
+        for (int r = 0; r < WARMUP_RUNS; r++) {
+            get_time_sequential(img, PROFILE_W, PROFILE_H);
+            get_time_parallel_naive(img, PROFILE_W, PROFILE_H);
+        }
+
+        for (int r = 0; r < TIMED_RUNS; r++) {
+            seq_times.push_back(get_time_sequential(img, PROFILE_W, PROFILE_H));
+            par_times.push_back(get_time_parallel_naive(img, PROFILE_W, PROFILE_H));
+        }
     }
+
+    Stats s_seq = compute_stats(seq_times);
+    Stats s_par = compute_stats(par_times);
+
+    std::cout << "Sequential vs CUDA naive on " << files.size() << " DIV2K images -> "
+              << PROFILE_W << "x" << PROFILE_H << " (" << TIMED_RUNS << " runs each, ms)\n"
+              << std::fixed << std::setprecision(2)
+              << "  sequential: " << mean_std(s_seq) << "  median: " << s_seq.median << "\n"
+              << "  CUDA naive: " << mean_std(s_par) << "  median: " << s_par.median << "\n"
+              << "  speedup (mean):   " << s_seq.mean / s_par.mean << "x\n"
+              << "  speedup (median): " << s_seq.median / s_par.median << "x\n"
+              << "  max diff vs sequential: " << max_diff << std::defaultfloat << std::endl;
+
+    if (max_diff > 1.0)
+        throw std::runtime_error("CUDA output differs from sequential (max diff > 1)");
 }
-
-static void check_robustness(int w, int h, int w_target, int h_target) {
-    AxisTable R = create_table(w, w_target);
-    AxisTable L = create_table(h, h_target);
-
-    check_axis_robustness(R, w, "Width");
-    check_axis_robustness(L, h, "Height");
-}
-
-void run_robustness() {
-    for (int n_in = 1; n_in <= 500; n_in++)
-        for (int n_out = 1; n_out <= n_in; n_out++)
-            check_axis_robustness(create_table(n_in, n_out), n_in, "Grid");
-
-    // Even integer ratio (beta = 4): simple case, no fractional weights.
-    check_robustness(2040, 1356, 510, 339);
-
-    // Odd integer ratio (beta = 3): the case where OpenCV's bilinear degrades to nearest.
-    check_robustness(2040, 1356, 680, 452);
-
-    // Realistic non-integer ratio: CNN pre-processing.
-    check_robustness(2040, 1356, 224, 224);
-
-    // Different ratio per axis: checks that width and height are handled independently.
-    check_robustness(2040, 1356, 300, 100);
-
-    // Ratio just above 1: almost every input pixel straddles two outputs.
-    check_robustness(1000, 1000, 999, 999);
-
-    // Ratio = 1: no reduction, every weight must be 1.
-    check_robustness(500, 500, 500, 500);
-
-    // Single-pixel output: one window covering the whole axis.
-    check_robustness(2040, 1356, 1, 1);
-
-    std::cout << "Robustness properties verified on all cases" << std::endl;
-}
-
-//ATTACKS
-

@@ -1,0 +1,3 @@
+/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles/img_resizer.dir
+/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles/edit_cache.dir
+/home/fbi168/CLionProjects/img_resizer/cmake-build-release/CMakeFiles/rebuild_cache.dir
