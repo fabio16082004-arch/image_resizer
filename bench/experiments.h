@@ -13,3 +13,4 @@ void run_profile_phases();
 void run_speedup_naive();
 void run_speedup_versions();
 void run_tile_shapes(const std::vector<int>& tile_w, const std::vector<int>& tile_h);
+void run_kernel_times(int tile_w, int tile_h);

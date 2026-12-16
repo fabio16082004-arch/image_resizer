@@ -34,4 +34,7 @@ cv::Mat reduce_image_width_tiled(const cv::Mat& img, const int& w_target, const 
 /* FULLY TILE PARALLEL VERSION */
 cv::Mat reduce_image_fully_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
                                  const int& TILE_WIDTH, const int& TILE_HEIGHT);
+
+std::vector<double> get_kernel_times(const cv::Mat& img, int w_target, int h_target,
+                                     int variant, int tile_w, int tile_h);
 #endif // IMG_RESIZER_IMG_RESIZER_H

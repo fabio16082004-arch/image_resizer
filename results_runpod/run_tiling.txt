@@ -1,0 +1,11 @@
+Versions on 100 DIV2K images -> 224x224 (tile 128x2, 10 runs each, ms)
+  sequential:       14.42 ± 2.43  median: 13.48
+  CUDA naive:       4.52 ± 4.70  median: 2.92  speedup: 3.19x (mean), 4.61x (median)  max diff: 1.00
+  CUDA width tiled: 4.04 ± 3.46  median: 2.77  speedup: 3.57x (mean), 4.86x (median)  max diff: 1.00
+  CUDA fully tiled: 3.97 ± 3.50  median: 2.75  speedup: 3.63x (mean), 4.90x (median)  max diff: 1.00
+Tile shapes on 100 DIV2K images -> 224x224 (sequential median: 13.70 ms)
+  256x1  width tiled: 2.66 ms (5.15x)  fully tiled: 2.67 ms (5.14x)
+  128x2  width tiled: 2.66 ms (5.16x)  fully tiled: 2.66 ms (5.15x)
+  64x4  width tiled: 2.63 ms (5.22x)  fully tiled: 2.63 ms (5.22x)
+  32x8  width tiled: 2.68 ms (5.12x)  fully tiled: 2.68 ms (5.11x)
+  16x16  width tiled: 2.66 ms (5.15x)  fully tiled: 2.67 ms (5.14x)

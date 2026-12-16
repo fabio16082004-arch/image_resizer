@@ -301,3 +301,81 @@ cv::Mat reduce_image_fully_tiled(const cv::Mat& img, const int& w_target, const 
     cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
     return dst;
 }
+
+
+std::vector<double> get_kernel_times(const cv::Mat& img, int w_target, int h_target,
+                                     int variant, int tile_w, int tile_h) {
+    const int rows = img.rows, cols_in = img.cols;
+    const int cols_out = w_target, rows_out = h_target;
+
+    const size_t src_bytes = (size_t)rows * cols_in * 3;
+    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+
+    const dim3 block_naive(32, 8);
+    const dim3 block_tiled(tile_w, tile_h);
+    const dim3 block_h = (variant == 0) ? block_naive : block_tiled;
+    const dim3 block_v = (variant == 2) ? block_tiled : block_naive;
+
+    const dim3 grid_h((cols_out + block_h.x - 1) / block_h.x, (rows + block_h.y - 1) / block_h.y);
+    const dim3 grid_v((cols_out + block_v.x - 1) / block_v.x, (rows_out + block_v.y - 1) / block_v.y);
+
+    const int max_span_col = (tile_w * cols_in + cols_out - 1) / cols_out + 1;
+    const int max_span_row = (tile_h * rows + rows_out - 1) / rows_out + 1;
+    const size_t sh_bytes_h = max_span_col * 3 * tile_h;
+    const size_t sh_bytes_v = max_span_row * tile_w * 3 * sizeof(float);
+    if ((variant >= 1 && sh_bytes_h > 48 * 1024) || (variant == 2 && sh_bytes_v > 48 * 1024))
+        throw std::runtime_error("Shared memory per block exceeds 48 KB: use smaller tiles");
+
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    float *d_tmp = nullptr;
+    cudaEvent_t ev[5];
+    for (int e = 0; e < 5; e++) ev[e] = nullptr;
+    cv::Mat dst(rows_out, cols_out, CV_8UC3);
+    std::vector<double> times;
+
+    try {
+        cuda_check(cudaMalloc(&d_src, src_bytes), "cudaMalloc src");
+        cuda_check(cudaMalloc(&d_tmp, tmp_bytes), "cudaMalloc tmp");
+        cuda_check(cudaMalloc(&d_dst, dst_bytes), "cudaMalloc dst");
+        for (int e = 0; e < 5; e++)
+            cuda_check(cudaEventCreate(&ev[e]), "cudaEventCreate");
+
+        cuda_check(cudaEventRecord(ev[0]), "cudaEventRecord");
+        cuda_check(cudaMemcpy(d_src, img.data, src_bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+        cuda_check(cudaEventRecord(ev[1]), "cudaEventRecord");
+
+        if (variant == 0)
+            reduce_width_parallel_naive<<<grid_h, block_h>>>(d_src, d_tmp, rows, cols_in, cols_out);
+        else
+            reduce_width_parallel_tiled<<<grid_h, block_h, sh_bytes_h>>>(d_src, d_tmp, rows, cols_in, cols_out);
+        cuda_check(cudaGetLastError(), "horizontal kernel launch");
+        cuda_check(cudaEventRecord(ev[2]), "cudaEventRecord");
+
+        if (variant == 2)
+            reduce_height_parallel_tiled<<<grid_v, block_v, sh_bytes_v>>>(d_tmp, d_dst, rows, rows_out, cols_out);
+        else
+            reduce_height_parallel_naive<<<grid_v, block_v>>>(d_tmp, d_dst, rows, rows_out, cols_out);
+        cuda_check(cudaGetLastError(), "vertical kernel launch");
+        cuda_check(cudaEventRecord(ev[3]), "cudaEventRecord");
+
+        cuda_check(cudaMemcpy(dst.data, d_dst, dst_bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+        cuda_check(cudaEventRecord(ev[4]), "cudaEventRecord");
+        cuda_check(cudaEventSynchronize(ev[4]), "cudaEventSynchronize");
+
+        for (int e = 0; e < 4; e++) {
+            float ms = 0.f;
+            cuda_check(cudaEventElapsedTime(&ms, ev[e], ev[e + 1]), "cudaEventElapsedTime");
+            times.push_back(ms);
+        }
+    } catch (const std::runtime_error& e) {
+        for (int k = 0; k < 5; k++) if (ev[k]) cudaEventDestroy(ev[k]);
+        cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    for (int e = 0; e < 5; e++) cudaEventDestroy(ev[e]);
+    cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+    return times;
+}

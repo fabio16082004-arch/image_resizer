@@ -1,0 +1,11 @@
+tile_w,tile_h,version,median_ms,speedup_median
+256,1,width_tiled,2.6609,5.14986
+256,1,fully_tiled,2.6667,5.13865
+128,2,width_tiled,2.65693,5.15754
+128,2,fully_tiled,2.66029,5.15104
+64,4,width_tiled,2.62704,5.21622
+64,4,fully_tiled,2.62627,5.21777
+32,8,width_tiled,2.67612,5.12056
+32,8,fully_tiled,2.6805,5.11219
+16,16,width_tiled,2.66321,5.14538
+16,16,fully_tiled,2.66613,5.13975

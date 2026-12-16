@@ -35,6 +35,8 @@ void run_experiment(const std::string& name) {
         const std::vector<int> tile_w = {256, 128, 64, 32, 16};
         const std::vector<int> tile_h = {1, 2, 4, 8, 16};
         run_tile_shapes(tile_w, tile_h);
+    } else if (name == "kernel_times") {
+        run_kernel_times(128, 2);
     } else {
         std::cerr << "Experiment not implemented: " << name << "\n";
     }

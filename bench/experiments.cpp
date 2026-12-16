@@ -315,3 +315,67 @@ void run_tile_shapes(const std::vector<int>& tile_w, const std::vector<int>& til
     }
     std::cout << std::defaultfloat;
 }
+
+void run_kernel_times(int tile_w, int tile_h) {
+    const int N_VARIANTS = 3;
+    const std::string names[N_VARIANTS] = {"naive", "width tiled", "fully tiled"};
+
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<cv::Mat> imgs;
+    for (const std::string& file : files) {
+        cv::Mat img = cv::imread(file, cv::IMREAD_COLOR);
+        if (img.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        imgs.push_back(img);
+    }
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/kernel_times.csv");
+    csv << "variant,h2d_ms,kernel_h_us,kernel_v_us,d2h_ms,bw_h_GBs,bw_v_GBs\n";
+
+    std::cout << "Kernel times on " << files.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
+              << " (tile " << tile_w << "x" << tile_h << ", " << TIMED_RUNS << " runs each, median)\n"
+              << std::fixed << std::setprecision(2);
+
+    for (int v = 0; v < N_VARIANTS; v++) {
+        std::vector<double> h2d, k_h, k_v, d2h, bw_h, bw_v;
+
+        for (const cv::Mat& img : imgs) {
+            const double rows = img.rows, cols_in = img.cols;
+            const double bytes_h = rows * cols_in * 3 + rows * PROFILE_W * 3 * sizeof(float);
+            const double bytes_v = rows * PROFILE_W * 3 * sizeof(float) + (double)PROFILE_H * PROFILE_W * 3;
+
+            for (int r = 0; r < WARMUP_RUNS; r++)
+                get_kernel_times(img, PROFILE_W, PROFILE_H, v, tile_w, tile_h);
+
+            for (int r = 0; r < TIMED_RUNS; r++) {
+                std::vector<double> t = get_kernel_times(img, PROFILE_W, PROFILE_H, v, tile_w, tile_h);
+                h2d.push_back(t[0]);
+                k_h.push_back(t[1]);
+                k_v.push_back(t[2]);
+                d2h.push_back(t[3]);
+                bw_h.push_back(bytes_h / (t[1] * 1e6));
+                bw_v.push_back(bytes_v / (t[2] * 1e6));
+            }
+        }
+
+        const double m_h2d = compute_stats(h2d).median, m_d2h = compute_stats(d2h).median;
+        const double m_kh = compute_stats(k_h).median, m_kv = compute_stats(k_v).median;
+        const double m_bwh = compute_stats(bw_h).median, m_bwv = compute_stats(bw_v).median;
+        const double total = m_h2d + m_kh + m_kv + m_d2h;
+
+        std::cout << "  " << std::left << std::setw(12) << names[v] << std::right
+                  << "  H2D: " << m_h2d << " ms"
+                  << "  kernel H: " << m_kh * 1000 << " us (" << m_bwh << " GB/s)"
+                  << "  kernel V: " << m_kv * 1000 << " us (" << m_bwv << " GB/s)"
+                  << "  D2H: " << m_d2h << " ms"
+                  << "  kernels: " << 100.0 * (m_kh + m_kv) / total << "% of total\n";
+
+        csv << names[v] << "," << m_h2d << "," << m_kh * 1000 << "," << m_kv * 1000 << ","
+            << m_d2h << "," << m_bwh << "," << m_bwv << "\n";
+    }
+    std::cout << std::defaultfloat;
+}
