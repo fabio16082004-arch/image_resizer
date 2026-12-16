@@ -64,9 +64,9 @@ cv::Mat reduce_image_parallel_naive(const cv::Mat& img, int w_target, int h_targ
     const int rows = img.rows, cols_in = img.cols;
     const int cols_out = w_target, rows_out = h_target;
 
-    const size_t src_bytes = (size_t)rows * cols_in * 3;
-    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
-    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+    const size_t src_bytes = rows * cols_in * 3;
+    const size_t tmp_bytes = rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = rows_out * cols_out * 3;
 
     unsigned char *d_src = nullptr, *d_dst = nullptr;
     float *d_tmp = nullptr;
@@ -102,5 +102,202 @@ cv::Mat reduce_image_parallel_naive(const cv::Mat& img, int w_target, int h_targ
     return dst;
 }
 
+__global__ void reduce_width_parallel_tiled(const unsigned char* __restrict__ src,
+                                      float* __restrict__ tmp,
+                                      int rows, int cols_in, int cols_out) {
+    extern __shared__ unsigned char sh[];
+
+    const int tx = threadIdx.x, ty = threadIdx.y;
+    const int row = blockIdx.y * blockDim.y + ty;
+    const int col = blockIdx.x * blockDim.x + tx;
+
+    const int first_out = blockIdx.x * blockDim.x;
+    const int block_end = (blockIdx.x + 1) * blockDim.x;
+    const int last_out = (block_end > cols_out ? cols_out : block_end) - 1;
+
+    const int base = first_out * cols_in / cols_out;
+    const int span_end = ((last_out + 1) * cols_in + cols_out - 1) / cols_out;
+    const int len = (span_end - base) * 3;
+
+    if (row < rows) {
+        for (int t = tx; t < len; t += blockDim.x)
+            sh[ty * len + t] = src[(row * cols_in + base) * 3 + t];
+    }
+    __syncthreads();
+
+    if (row < rows && col < cols_out) {
+        const int start = col * cols_in / cols_out;
+        const int end = ((col + 1) * cols_in + cols_out - 1) / cols_out;
+
+        float acc0 = 0.f, acc1 = 0.f, acc2 = 0.f;
+        for (int k = start; k < end; k++) {
+            const float w = weight(col, k, cols_in, cols_out);
+            const unsigned char* p = sh + ty * len + (k - base) * 3;
+            acc0 += w * p[0];
+            acc1 += w * p[1];
+            acc2 += w * p[2];
+        }
+        tmp[(row * cols_out + col) * 3] = acc0;
+        tmp[(row * cols_out + col) * 3 + 1] = acc1;
+        tmp[(row * cols_out + col) * 3 + 2] = acc2;
+    }
+}
+
+__global__ void reduce_height_parallel_tiled(const float* __restrict__ tmp,
+                                             unsigned char* __restrict__ dst,
+                                             int rows_in, int rows_out, int cols) {
+    extern __shared__ float sh_tmp[];
+
+    const int tx = threadIdx.x, ty = threadIdx.y;
+    const int col = blockIdx.x * blockDim.x + tx;
+    const int row = blockIdx.y * blockDim.y + ty;
+
+    // Columns covered by the block (the last block may be narrower).
+    const int col0 = blockIdx.x * blockDim.x;
+    const int bw = min((int)blockDim.x, cols - col0);
+
+    const int first_out = blockIdx.y * blockDim.y;
+    const int block_end = (blockIdx.y + 1) * blockDim.y;
+    const int last_out = (block_end > rows_out ? rows_out : block_end) - 1;
+
+    const int base = first_out * rows_in / rows_out;
+    const int span_end = ((last_out + 1) * rows_in + rows_out - 1) / rows_out;
+    const int span_rows = span_end - base;
 
 
+    const int row_floats = bw * 3;                  // floats per row of the rectangle
+    const int stride = blockDim.x * 3;              // fixed row stride in shared memory
+    const int n_threads = blockDim.x * blockDim.y;
+    const int tid = ty * blockDim.x + tx;
+
+    for (int e = tid; e < span_rows * row_floats; e += n_threads) {
+        const int r = e / row_floats;
+        const int f = e % row_floats;
+        sh_tmp[r * stride + f] = tmp[((base + r) * cols + col0) * 3 + f];
+    }
+    __syncthreads();
+
+    if (row < rows_out && col < cols) {
+        const int start = row * rows_in / rows_out;
+        const int end = ((row + 1) * rows_in + rows_out - 1) / rows_out;
+
+        float acc0 = 0.f, acc1 = 0.f, acc2 = 0.f;
+        for (int k = start; k < end; k++) {
+            const float w = weight(row, k, rows_in, rows_out);
+            const float* p = sh_tmp + (k - base) * stride + tx * 3;
+            acc0 += w * p[0];
+            acc1 += w * p[1];
+            acc2 += w * p[2];
+        }
+
+        unsigned char* out = dst + (row * cols + col) * 3;
+        acc0 = rintf(acc0); acc1 = rintf(acc1); acc2 = rintf(acc2);
+        out[0] = (unsigned char)fminf(fmaxf(acc0, 0.f), 255.f);
+        out[1] = (unsigned char)fminf(fmaxf(acc1, 0.f), 255.f);
+        out[2] = (unsigned char)fminf(fmaxf(acc2, 0.f), 255.f);
+    }
+}
+
+cv::Mat reduce_image_width_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+                                 const int& TILE_WIDTH, const int& TILE_HEIGHT) {
+    const cv::Mat src = img.isContinuous() ? img : img.clone();
+    const int rows = src.rows, cols_in = src.cols;
+    const int cols_out = w_target, rows_out = h_target;
+
+    const size_t src_bytes = (size_t)rows * cols_in * 3;
+    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+
+    // Shared memory per block: input span of the block (max over all blocks).
+    const int max_span_col = (TILE_WIDTH * cols_in + cols_out - 1) / cols_out + 1;
+    const size_t sh_bytes_h = (size_t)max_span_col * 3 * TILE_HEIGHT;
+
+    const size_t sh_limit = 48 * 1024;
+    if (sh_bytes_h > sh_limit)
+        throw std::runtime_error("Shared memory per block exceeds 48 KB: use smaller tiles");
+
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    float *d_tmp = nullptr;
+    cv::Mat dst(rows_out, cols_out, CV_8UC3);
+
+    try {
+        cuda_check(cudaMalloc(&d_src, src_bytes), "cudaMalloc src");
+        cuda_check(cudaMalloc(&d_tmp, tmp_bytes), "cudaMalloc tmp");
+        cuda_check(cudaMalloc(&d_dst, dst_bytes), "cudaMalloc dst");
+
+        cuda_check(cudaMemcpy(d_src, src.data, src_bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+
+        const dim3 block(TILE_WIDTH, TILE_HEIGHT);
+        const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
+        const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
+
+        reduce_width_parallel_tiled<<<grid_h, block, sh_bytes_h>>>(d_src, d_tmp, rows, cols_in, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_width_parallel_tiled launch");
+
+        reduce_height_parallel_naive<<<grid_v, block>>>(d_tmp, d_dst, rows, rows_out, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_height_parallel_tiled launch");
+
+        cuda_check(cudaDeviceSynchronize(), "kernel execution");
+        cuda_check(cudaMemcpy(dst.data, d_dst, dst_bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+    } catch (const std::runtime_error& e) {
+        cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+    return dst;
+}
+
+cv::Mat reduce_image_fully_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+                                 const int& TILE_WIDTH, const int& TILE_HEIGHT) {
+    const cv::Mat src = img.isContinuous() ? img : img.clone();
+    const int rows = src.rows, cols_in = src.cols;
+    const int cols_out = w_target, rows_out = h_target;
+
+    const size_t src_bytes = (size_t)rows * cols_in * 3;
+    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+
+    // Shared memory per block: input span of the block (max over all blocks).
+    const int max_span_col = (TILE_WIDTH * cols_in + cols_out - 1) / cols_out + 1;
+    const int max_span_row = (TILE_HEIGHT * rows + rows_out - 1) / rows_out + 1;
+    const size_t sh_bytes_h = (size_t)max_span_col * 3 * TILE_HEIGHT;
+    const size_t sh_bytes_v = (size_t)max_span_row * TILE_WIDTH * 3 * sizeof(float);
+
+    const size_t sh_limit = 48 * 1024;
+    if (sh_bytes_h > sh_limit || sh_bytes_v > sh_limit)
+        throw std::runtime_error("Shared memory per block exceeds 48 KB: use smaller tiles");
+
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    float *d_tmp = nullptr;
+    cv::Mat dst(rows_out, cols_out, CV_8UC3);
+
+    try {
+        cuda_check(cudaMalloc(&d_src, src_bytes), "cudaMalloc src");
+        cuda_check(cudaMalloc(&d_tmp, tmp_bytes), "cudaMalloc tmp");
+        cuda_check(cudaMalloc(&d_dst, dst_bytes), "cudaMalloc dst");
+
+        cuda_check(cudaMemcpy(d_src, src.data, src_bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+
+        const dim3 block(TILE_WIDTH, TILE_HEIGHT);
+        const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
+        const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
+
+        reduce_width_parallel_tiled<<<grid_h, block, sh_bytes_h>>>(d_src, d_tmp, rows, cols_in, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_width_parallel_tiled launch");
+
+        reduce_height_parallel_tiled<<<grid_v, block, sh_bytes_v>>>(d_tmp, d_dst, rows, rows_out, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_height_parallel_tiled launch");
+
+        cuda_check(cudaDeviceSynchronize(), "kernel execution");
+        cuda_check(cudaMemcpy(dst.data, d_dst, dst_bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+    } catch (const std::runtime_error& e) {
+        cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+    return dst;
+}

@@ -23,7 +23,15 @@ cv::Mat reduce_width(const cv::Mat& img, int w_target);
 cv::Mat reduce_height(const cv::Mat& tmp, int h_target);
 cv::Mat reduce_image(const cv::Mat& img, int w_target, int h_target);
 
-/* PARALLEL VERSION */
+/* NAIVE PARALLEL VERSION */
 cv::Mat reduce_image_parallel_naive(const cv::Mat& img, int w_target, int h_target);
 
+/* WIDTH TILED PARALLEL VERSION */
+cv::Mat reduce_image_width_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+                                 const int& TILE_WIDTH, const int& TILE_HEIGHT);
+
+
+/* FULLY TILE PARALLEL VERSION */
+cv::Mat reduce_image_fully_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+                                 const int& TILE_WIDTH, const int& TILE_HEIGHT);
 #endif // IMG_RESIZER_IMG_RESIZER_H

@@ -80,5 +80,22 @@ double get_time_parallel_naive(const cv::Mat& img, const int& w_target, const in
     return std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
 
+double get_time_parallel_width_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+    const int &TILE_WIDTH, const int &TILE_HEIGHT) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_image_width_tiled(img, w_target, h_target, TILE_WIDTH, TILE_HEIGHT);
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+double get_time_parallel_fully_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+    const int &TILE_WIDTH, const int &TILE_HEIGHT) {
+
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_image_fully_tiled(img, w_target, h_target, TILE_WIDTH, TILE_HEIGHT);
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
 
 

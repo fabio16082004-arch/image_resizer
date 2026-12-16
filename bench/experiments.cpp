@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -31,6 +32,66 @@ static std::vector<std::string> list_images(const std::string& dir, int n) {
     std::sort(files.begin(), files.end());
     if ((int)files.size() > n) files.resize(n);
     return files;
+}
+
+static void check_axis_robustness(int n_in, int n_out, const std::string& axis) {
+    std::vector<double> total(n_in, 0.0);
+    const double eps = 1e-6;
+    const double expected = (double)n_out / n_in;
+
+    for (int i = 0; i < n_out; i++) {
+        const int start = i * n_in / n_out;
+        const int end = ((i + 1) * n_in + n_out - 1) / n_out;
+        for (int k = start; k < end; k++)
+            total[k] += weight(i, k, n_in, n_out);
+    }
+
+    for (int u = 0; u < n_in; u++) {
+        if (total[u] == 0.0)
+            throw std::runtime_error(axis + ": input pixel " + std::to_string(u) +
+                                     " not covered: total weight equal to 0");
+
+        if (std::abs(total[u] - expected) > eps)
+            throw std::runtime_error(axis + ": input pixel " + std::to_string(u) +
+                                     " has total weight " + std::to_string(total[u]) +
+                                     ", expected " + std::to_string(expected));
+    }
+}
+
+static void check_robustness(int w, int h, int w_target, int h_target) {
+    check_axis_robustness(w, w_target, "Width");
+    check_axis_robustness(h, h_target, "Height");
+}
+
+void run_robustness() {
+    // Full grid on one axis: every pair n_in -> n_out with 1 <= n_out <= n_in <= 500.
+    // Automatically covers integer, non-integer, odd, near-1 and large ratios.
+    for (int n_in = 1; n_in <= 500; n_in++)
+        for (int n_out = 1; n_out <= n_in; n_out++)
+            check_axis_robustness(n_in, n_out, "Grid");
+
+    // Even integer ratio (beta = 4): simple case, no fractional weights.
+    check_robustness(2040, 1356, 510, 339);
+
+    // Odd integer ratio (beta = 3): the case where OpenCV's bilinear degrades to nearest.
+    check_robustness(2040, 1356, 680, 452);
+
+    // Realistic non-integer ratio: CNN pre-processing.
+    check_robustness(2040, 1356, 224, 224);
+
+    // Different ratio per axis: checks that width and height are handled independently.
+    check_robustness(2040, 1356, 300, 100);
+
+    // Ratio just above 1: almost every input pixel straddles two outputs.
+    check_robustness(1000, 1000, 999, 999);
+
+    // Ratio = 1: no reduction, every weight must be 1.
+    check_robustness(500, 500, 500, 500);
+
+    // Single-pixel output: one window covering the whole axis.
+    check_robustness(2040, 1356, 1, 1);
+
+    std::cout << "Robustness properties verified on all cases" << std::endl;
 }
 
 void run_profile_phases() {
@@ -121,4 +182,136 @@ void run_speedup_naive() {
 
     if (max_diff > 1.0)
         throw std::runtime_error("CUDA output differs from sequential (max diff > 1)");
+}
+
+static const int TILE_W = 128, TILE_H = 2;
+
+void run_speedup_versions() {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<double> seq_t, naive_t, width_t, fully_t;
+    double diff_naive = 0.0, diff_width = 0.0, diff_fully = 0.0;
+
+    for (const std::string& file : files) {
+        cv::Mat img = cv::imread(file, cv::IMREAD_COLOR);
+        if (img.empty())
+            throw std::runtime_error("Cannot read image " + file);
+
+        // Correctness: every CUDA version must match the sequential output (max diff <= 1).
+        cv::Mat ref = reduce_image(img, PROFILE_W, PROFILE_H);
+        cv::Mat out_naive = reduce_image_parallel_naive(img, PROFILE_W, PROFILE_H);
+        cv::Mat out_width = reduce_image_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+        cv::Mat out_fully = reduce_image_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+        diff_naive = std::max(diff_naive, cv::norm(ref, out_naive, cv::NORM_INF));
+        diff_width = std::max(diff_width, cv::norm(ref, out_width, cv::NORM_INF));
+        diff_fully = std::max(diff_fully, cv::norm(ref, out_fully, cv::NORM_INF));
+
+        // Warm-up runs, not measured.
+        for (int r = 0; r < WARMUP_RUNS; r++) {
+            get_time_sequential(img, PROFILE_W, PROFILE_H);
+            get_time_parallel_naive(img, PROFILE_W, PROFILE_H);
+            get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+            get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+        }
+
+        // Timed runs, alternating the versions on the same image.
+        for (int r = 0; r < TIMED_RUNS; r++) {
+            seq_t.push_back(get_time_sequential(img, PROFILE_W, PROFILE_H));
+            naive_t.push_back(get_time_parallel_naive(img, PROFILE_W, PROFILE_H));
+            width_t.push_back(get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+            fully_t.push_back(get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+        }
+    }
+
+    Stats s_seq = compute_stats(seq_t);
+    Stats s_naive = compute_stats(naive_t);
+    Stats s_width = compute_stats(width_t);
+    Stats s_fully = compute_stats(fully_t);
+
+    std::cout << "Versions on " << files.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
+              << " (tile " << TILE_W << "x" << TILE_H << ", " << TIMED_RUNS << " runs each, ms)\n"
+              << std::fixed << std::setprecision(2)
+              << "  sequential:       " << mean_std(s_seq) << "  median: " << s_seq.median << "\n"
+              << "  CUDA naive:       " << mean_std(s_naive) << "  median: " << s_naive.median
+              << "  speedup: " << s_seq.mean / s_naive.mean << "x (mean), "
+              << s_seq.median / s_naive.median << "x (median)  max diff: " << diff_naive << "\n"
+              << "  CUDA width tiled: " << mean_std(s_width) << "  median: " << s_width.median
+              << "  speedup: " << s_seq.mean / s_width.mean << "x (mean), "
+              << s_seq.median / s_width.median << "x (median)  max diff: " << diff_width << "\n"
+              << "  CUDA fully tiled: " << mean_std(s_fully) << "  median: " << s_fully.median
+              << "  speedup: " << s_seq.mean / s_fully.mean << "x (mean), "
+              << s_seq.median / s_fully.median << "x (median)  max diff: " << diff_fully << "\n"
+              << std::defaultfloat;
+
+    // Save the summary for the plots.
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/speedup_versions.csv");
+    csv << "version,mean_ms,std_ms,median_ms,speedup_mean,speedup_median,max_diff\n";
+    csv << "sequential," << s_seq.mean << "," << s_seq.std << "," << s_seq.median << ",1,1,0\n";
+    csv << "naive," << s_naive.mean << "," << s_naive.std << "," << s_naive.median << ","
+        << s_seq.mean / s_naive.mean << "," << s_seq.median / s_naive.median << "," << diff_naive << "\n";
+    csv << "width_tiled," << s_width.mean << "," << s_width.std << "," << s_width.median << ","
+        << s_seq.mean / s_width.mean << "," << s_seq.median / s_width.median << "," << diff_width << "\n";
+    csv << "fully_tiled," << s_fully.mean << "," << s_fully.std << "," << s_fully.median << ","
+        << s_seq.mean / s_fully.mean << "," << s_seq.median / s_fully.median << "," << diff_fully << "\n";
+
+    if (diff_naive > 1.0 || diff_width > 1.0 || diff_fully > 1.0)
+        throw std::runtime_error("A CUDA version differs from sequential (max diff > 1)");
+}
+
+void run_tile_shapes(const std::vector<int>& tile_w, const std::vector<int>& tile_h) {
+    if (tile_w.size() != tile_h.size() || tile_w.empty())
+        throw std::runtime_error("tile_w and tile_h must have the same, non-zero size");
+
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+
+    // Load the images once and measure the sequential reference on them.
+    std::vector<cv::Mat> imgs;
+    std::vector<double> seq_t;
+    for (const std::string& file : files) {
+        cv::Mat img = cv::imread(file, cv::IMREAD_COLOR);
+        if (img.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        for (int r = 0; r < WARMUP_RUNS; r++)
+            get_time_sequential(img, PROFILE_W, PROFILE_H);
+        for (int r = 0; r < TIMED_RUNS; r++)
+            seq_t.push_back(get_time_sequential(img, PROFILE_W, PROFILE_H));
+        imgs.push_back(img);
+    }
+    const double seq_median = compute_stats(seq_t).median;
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/tile_shapes.csv");
+    csv << "tile_w,tile_h,version,median_ms,speedup_median\n";
+
+    std::cout << "Tile shapes on " << files.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
+              << " (sequential median: " << std::fixed << std::setprecision(2) << seq_median << " ms)\n";
+
+    for (size_t s = 0; s < tile_w.size(); s++) {
+        const int tw = tile_w[s], th = tile_h[s];
+        std::vector<double> width_t, fully_t;
+
+        for (const cv::Mat& img : imgs) {
+            for (int r = 0; r < WARMUP_RUNS; r++) {
+                get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, tw, th);
+                get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, tw, th);
+            }
+            for (int r = 0; r < TIMED_RUNS; r++) {
+                width_t.push_back(get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, tw, th));
+                fully_t.push_back(get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, tw, th));
+            }
+        }
+
+        const double w_med = compute_stats(width_t).median;
+        const double f_med = compute_stats(fully_t).median;
+
+        std::cout << "  " << tw << "x" << th
+                  << "  width tiled: " << w_med << " ms (" << seq_median / w_med << "x)"
+                  << "  fully tiled: " << f_med << " ms (" << seq_median / f_med << "x)\n";
+        csv << tw << "," << th << ",width_tiled," << w_med << "," << seq_median / w_med << "\n";
+        csv << tw << "," << th << ",fully_tiled," << f_med << "," << seq_median / f_med << "\n";
+    }
+    std::cout << std::defaultfloat;
 }

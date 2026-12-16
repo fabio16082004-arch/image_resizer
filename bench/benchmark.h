@@ -27,3 +27,7 @@ std::string mean_std(const Stats& s);
 std::vector<double> get_time_sequential_separated(const cv::Mat& img, const int& w_target, const int& h_target);
 double get_time_sequential(const cv::Mat& img, const int& w_target, const int& h_target);
 double get_time_parallel_naive(const cv::Mat& img, const int& w_target, const int& h_target);
+double get_time_parallel_width_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+    const int &TILE_WIDTH, const int &TILE_HEIGHT);
+double get_time_parallel_fully_tiled(const cv::Mat& img, const int& w_target, const int& h_target,
+    const int &TILE_WIDTH, const int &TILE_HEIGHT);

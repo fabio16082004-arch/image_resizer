@@ -5,7 +5,7 @@
 #include "bench/experiments.h"
 
 const std::vector<std::string> EXPERIMENTS = {
-    "speedup_naive", "profile_phases"
+    "run_robustness", "speedup_naive", "profile_phases", "speedup_versions", "tile_shapes"
 };
 
 bool is_valid(const std::string& name) {
@@ -23,10 +23,18 @@ void print_usage(const char* program) {
 }
 
 void run_experiment(const std::string& name) {
-    if (name == "profile_phases") {
+    if (name == "run_robustness") {
+        run_robustness();
+    }else if (name == "profile_phases") {
         run_profile_phases();
     }else if (name == "speedup_naive") {
         run_speedup_naive();
+    }else if (name == "speedup_versions") {
+        run_speedup_versions();
+    } else if (name == "tile_shapes") {
+        const std::vector<int> tile_w = {256, 128, 64, 32, 16};
+        const std::vector<int> tile_h = {1, 2, 4, 8, 16};
+        run_tile_shapes(tile_w, tile_h);
     } else {
         std::cerr << "Experiment not implemented: " << name << "\n";
     }
