@@ -230,9 +230,9 @@ void run_speedup_versions() {
 
         for (int r = 0; r < TIMED_RUNS; r++) {
             seq_t.push_back(get_time_sequential(img, PROFILE_W, PROFILE_H));
-            naive_t.push_back(get_time_parallel_naive(img, PROFILE_W, PROFILE_H));
-            width_t.push_back(get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
             fully_t.push_back(get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+            width_t.push_back(get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+            naive_t.push_back(get_time_parallel_naive(img, PROFILE_W, PROFILE_H));
             pinned_t.push_back(get_time_parallel_pinned(img, PROFILE_W, PROFILE_H, buf));
         }
     }
