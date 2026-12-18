@@ -191,44 +191,59 @@ void run_speedup_versions() {
     if (files.empty())
         throw std::runtime_error("No images found in " + DIV2K_DIR);
 
-    std::vector<double> seq_t, naive_t, width_t, fully_t;
-    double diff_naive = 0.0, diff_width = 0.0, diff_fully = 0.0;
-
+    std::vector<cv::Mat> images;
     for (const std::string& file : files) {
-        cv::Mat img = cv::imread(file, cv::IMREAD_COLOR);
-        if (img.empty())
+        cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
+        if (im.empty())
             throw std::runtime_error("Cannot read image " + file);
+        images.push_back(im);
+    }
 
-        // Correctness: every CUDA version must match the sequential output (max diff <= 1).
+    int max_rows = 0, max_cols = 0;
+    for (const cv::Mat& im : images) {
+        max_rows = std::max(max_rows, im.rows);
+        max_cols = std::max(max_cols, im.cols);
+    }
+    PinnedBuffers buf = create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H);
+
+    std::vector<double> seq_t, naive_t, width_t, fully_t, pinned_t;
+    double diff_naive = 0.0, diff_width = 0.0, diff_fully = 0.0, diff_pinned = 0.0;
+
+    for (const cv::Mat& img : images) {
         cv::Mat ref = reduce_image(img, PROFILE_W, PROFILE_H);
         cv::Mat out_naive = reduce_image_parallel_naive(img, PROFILE_W, PROFILE_H);
         cv::Mat out_width = reduce_image_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
         cv::Mat out_fully = reduce_image_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+        cv::Mat out_pinned = reduce_image_pinned(img, PROFILE_W, PROFILE_H, buf);
         diff_naive = std::max(diff_naive, cv::norm(ref, out_naive, cv::NORM_INF));
         diff_width = std::max(diff_width, cv::norm(ref, out_width, cv::NORM_INF));
         diff_fully = std::max(diff_fully, cv::norm(ref, out_fully, cv::NORM_INF));
+        diff_pinned = std::max(diff_pinned, cv::norm(ref, out_pinned, cv::NORM_INF));
 
-        // Warm-up runs, not measured.
         for (int r = 0; r < WARMUP_RUNS; r++) {
             get_time_sequential(img, PROFILE_W, PROFILE_H);
             get_time_parallel_naive(img, PROFILE_W, PROFILE_H);
             get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
             get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+            get_time_parallel_pinned(img, PROFILE_W, PROFILE_H, buf);
         }
 
-        // Timed runs, alternating the versions on the same image.
         for (int r = 0; r < TIMED_RUNS; r++) {
             seq_t.push_back(get_time_sequential(img, PROFILE_W, PROFILE_H));
             naive_t.push_back(get_time_parallel_naive(img, PROFILE_W, PROFILE_H));
             width_t.push_back(get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
             fully_t.push_back(get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+            pinned_t.push_back(get_time_parallel_pinned(img, PROFILE_W, PROFILE_H, buf));
         }
     }
+
+    free_pinned_buffers(buf);
 
     Stats s_seq = compute_stats(seq_t);
     Stats s_naive = compute_stats(naive_t);
     Stats s_width = compute_stats(width_t);
     Stats s_fully = compute_stats(fully_t);
+    Stats s_pinned = compute_stats(pinned_t);
 
     std::cout << "Versions on " << files.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
               << " (tile " << TILE_W << "x" << TILE_H << ", " << TIMED_RUNS << " runs each, ms)\n"
@@ -243,9 +258,11 @@ void run_speedup_versions() {
               << "  CUDA fully tiled: " << mean_std(s_fully) << "  median: " << s_fully.median
               << "  speedup: " << s_seq.mean / s_fully.mean << "x (mean), "
               << s_seq.median / s_fully.median << "x (median)  max diff: " << diff_fully << "\n"
+              << "  CUDA pinned:      " << mean_std(s_pinned) << "  median: " << s_pinned.median
+              << "  speedup: " << s_seq.mean / s_pinned.mean << "x (mean), "
+              << s_seq.median / s_pinned.median << "x (median)  max diff: " << diff_pinned << "\n"
               << std::defaultfloat;
 
-    // Save the summary for the plots.
     fs::create_directories(RESULTS_DIR);
     std::ofstream csv(RESULTS_DIR + "/speedup_versions.csv");
     csv << "version,mean_ms,std_ms,median_ms,speedup_mean,speedup_median,max_diff\n";
@@ -256,8 +273,10 @@ void run_speedup_versions() {
         << s_seq.mean / s_width.mean << "," << s_seq.median / s_width.median << "," << diff_width << "\n";
     csv << "fully_tiled," << s_fully.mean << "," << s_fully.std << "," << s_fully.median << ","
         << s_seq.mean / s_fully.mean << "," << s_seq.median / s_fully.median << "," << diff_fully << "\n";
+    csv << "pinned," << s_pinned.mean << "," << s_pinned.std << "," << s_pinned.median << ","
+        << s_seq.mean / s_pinned.mean << "," << s_seq.median / s_pinned.median << "," << diff_pinned << "\n";
 
-    if (diff_naive > 1.0 || diff_width > 1.0 || diff_fully > 1.0)
+    if (diff_naive > 1.0 || diff_width > 1.0 || diff_fully > 1.0 || diff_pinned > 1.0)
         throw std::runtime_error("A CUDA version differs from sequential (max diff > 1)");
 }
 

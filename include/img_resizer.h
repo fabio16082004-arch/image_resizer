@@ -18,6 +18,15 @@ HD inline float weight(int i, int j, int n_in, int n_out) {
     return (float)overlap / n_in;
 }
 
+struct PinnedBuffers {
+    unsigned char* h_src = nullptr;
+    unsigned char* h_dst = nullptr;
+    unsigned char* d_src = nullptr;
+    float* d_tmp = nullptr;
+    unsigned char* d_dst = nullptr;
+    size_t src_cap = 0, tmp_cap = 0, dst_cap = 0;
+};
+
 /* SEQUENTIAL VERSION */
 cv::Mat reduce_width(const cv::Mat& img, int w_target);
 cv::Mat reduce_height(const cv::Mat& tmp, int h_target);
@@ -37,4 +46,9 @@ cv::Mat reduce_image_fully_tiled(const cv::Mat& img, const int& w_target, const 
 
 std::vector<double> get_kernel_times(const cv::Mat& img, int w_target, int h_target,
                                      int variant, int tile_w, int tile_h);
+
+/* PINNED MEMORY EXPERIMENT */
+PinnedBuffers create_pinned_buffers(int max_rows, int max_cols, int w_target, int h_target);
+void free_pinned_buffers(PinnedBuffers& buf);
+cv::Mat reduce_image_pinned(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
 #endif // IMG_RESIZER_IMG_RESIZER_H
