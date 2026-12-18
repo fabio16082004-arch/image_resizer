@@ -5,8 +5,8 @@
 #include "bench/experiments.h"
 
 const std::vector<std::string> EXPERIMENTS = {
-    "run_robustness", "speedup_naive", "profile_phases", "speedup_versions", "tile_shapes",
-    "kernel_times"
+    "all", "run_robustness", "speedup_naive", "profile_phases",
+    "speedup_versions", "tile_shapes", "kernel_times", "pinned_times"
 };
 
 bool is_valid(const std::string& name) {

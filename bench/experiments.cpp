@@ -19,7 +19,7 @@ static const int WARMUP_RUNS = 2;
 static const int TIMED_RUNS = 10;
 static const int PROFILE_W = 224, PROFILE_H = 224;
 namespace fs = std::filesystem;
-static const std::string DIV2K_DIR = "archive_div2k/DIV2K_valid_HR";
+static const std::string DIV2K_DIR = "data/DIV2K_valid_HR";
 static const std::string RESULTS_DIR = "results";
 
 static std::vector<std::string> list_images(const std::string& dir, int n) {
