@@ -507,3 +507,41 @@ std::vector<double> get_pinned_times(const cv::Mat& img, int w_target, int h_tar
     for (int e = 0; e < 5; e++) cudaEventDestroy(ev[e]);
     return times;
 }
+
+cv::Mat reduce_image_reused(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf) {
+    const cv::Mat src = img.isContinuous() ? img : img.clone();
+    const int rows = src.rows, cols_in = src.cols;
+    const int cols_out = w_target, rows_out = h_target;
+
+    const size_t src_bytes = (size_t)rows * cols_in * 3;
+    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+
+    if (src_bytes > buf.src_cap || tmp_bytes > buf.tmp_cap || dst_bytes > buf.dst_cap)
+        throw std::runtime_error("reduce_image_reused: image larger than preallocated buffers");
+
+    cv::Mat dst(rows_out, cols_out, CV_8UC3);
+
+    try {
+        cuda_check(cudaMemcpy(buf.d_src, src.data, src_bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+
+        const dim3 block(32, 8);
+        const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
+        const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
+
+        reduce_width_parallel_naive<<<grid_h, block>>>(buf.d_src, buf.d_tmp, rows, cols_in, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_width_parallel_naive launch");
+
+        reduce_height_parallel_naive<<<grid_v, block>>>(buf.d_tmp, buf.d_dst, rows, rows_out, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_height_parallel_naive launch");
+
+        cuda_check(cudaDeviceSynchronize(), "kernel execution");
+
+        cuda_check(cudaMemcpy(dst.data, buf.d_dst, dst_bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+    } catch (const std::runtime_error& e) {
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    return dst;
+}

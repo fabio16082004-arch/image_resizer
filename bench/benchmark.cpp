@@ -106,4 +106,11 @@ double get_time_parallel_pinned(const cv::Mat& img, const int& w_target, const i
     return std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
 
+double get_time_parallel_reused(const cv::Mat& img, const int& w_target, const int& h_target,
+                                PinnedBuffers& buf) {
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat dst = reduce_image_reused(img, w_target, h_target, buf);
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
 

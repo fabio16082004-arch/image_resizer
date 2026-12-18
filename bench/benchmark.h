@@ -33,3 +33,5 @@ double get_time_parallel_fully_tiled(const cv::Mat& img, const int& w_target, co
     const int &TILE_WIDTH, const int &TILE_HEIGHT);
 double get_time_parallel_pinned(const cv::Mat& img, const int& w_target, const int& h_target,
                                 PinnedBuffers& buf);
+double get_time_parallel_reused(const cv::Mat& img, const int& w_target, const int& h_target,
+                                PinnedBuffers& buf);

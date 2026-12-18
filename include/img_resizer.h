@@ -53,4 +53,5 @@ void free_pinned_buffers(PinnedBuffers& buf);
 cv::Mat reduce_image_pinned(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
 
 std::vector<double> get_pinned_times(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
+cv::Mat reduce_image_reused(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
 #endif // IMG_RESIZER_IMG_RESIZER_H

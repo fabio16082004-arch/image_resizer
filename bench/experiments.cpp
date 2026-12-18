@@ -206,8 +206,8 @@ void run_speedup_versions() {
     }
     PinnedBuffers buf = create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H);
 
-    std::vector<double> seq_t, naive_t, width_t, fully_t, pinned_t;
-    double diff_naive = 0.0, diff_width = 0.0, diff_fully = 0.0, diff_pinned = 0.0;
+    std::vector<double> seq_t, naive_t, width_t, fully_t, pinned_t, reused_t;
+    double diff_naive = 0.0, diff_width = 0.0, diff_fully = 0.0, diff_pinned = 0.0, diff_reused = 0.0;
 
     for (const cv::Mat& img : images) {
         cv::Mat ref = reduce_image(img, PROFILE_W, PROFILE_H);
@@ -215,6 +215,8 @@ void run_speedup_versions() {
         cv::Mat out_width = reduce_image_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
         cv::Mat out_fully = reduce_image_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
         cv::Mat out_pinned = reduce_image_pinned(img, PROFILE_W, PROFILE_H, buf);
+        cv::Mat out_reused = reduce_image_reused(img, PROFILE_W, PROFILE_H, buf);
+        diff_reused = std::max(diff_reused, cv::norm(ref, out_reused, cv::NORM_INF));
         diff_naive = std::max(diff_naive, cv::norm(ref, out_naive, cv::NORM_INF));
         diff_width = std::max(diff_width, cv::norm(ref, out_width, cv::NORM_INF));
         diff_fully = std::max(diff_fully, cv::norm(ref, out_fully, cv::NORM_INF));
@@ -226,6 +228,7 @@ void run_speedup_versions() {
             get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
             get_time_parallel_fully_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
             get_time_parallel_pinned(img, PROFILE_W, PROFILE_H, buf);
+            get_time_parallel_reused(img, PROFILE_W, PROFILE_H, buf);
         }
 
         for (int r = 0; r < TIMED_RUNS; r++) {
@@ -234,6 +237,7 @@ void run_speedup_versions() {
             width_t.push_back(get_time_parallel_width_tiled(img, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
             naive_t.push_back(get_time_parallel_naive(img, PROFILE_W, PROFILE_H));
             pinned_t.push_back(get_time_parallel_pinned(img, PROFILE_W, PROFILE_H, buf));
+            reused_t.push_back(get_time_parallel_reused(img, PROFILE_W, PROFILE_H, buf));
         }
     }
 
@@ -244,8 +248,9 @@ void run_speedup_versions() {
     Stats s_width = compute_stats(width_t);
     Stats s_fully = compute_stats(fully_t);
     Stats s_pinned = compute_stats(pinned_t);
+    Stats s_reused = compute_stats(reused_t);
 
-    std::cout << "Versions on " << files.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
+       std::cout << "Versions on " << files.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
               << " (tile " << TILE_W << "x" << TILE_H << ", " << TIMED_RUNS << " runs each, ms)\n"
               << std::fixed << std::setprecision(2)
               << "  sequential:       " << mean_std(s_seq) << "  median: " << s_seq.median << "\n"
@@ -261,6 +266,9 @@ void run_speedup_versions() {
               << "  CUDA pinned:      " << mean_std(s_pinned) << "  median: " << s_pinned.median
               << "  speedup: " << s_seq.mean / s_pinned.mean << "x (mean), "
               << s_seq.median / s_pinned.median << "x (median)  max diff: " << diff_pinned << "\n"
+              << "  CUDA reused:      " << mean_std(s_reused) << "  median: " << s_reused.median
+              << "  speedup: " << s_seq.mean / s_reused.mean << "x (mean), "
+              << s_seq.median / s_reused.median << "x (median)  max diff: " << diff_reused << "\n"
               << std::defaultfloat;
 
     fs::create_directories(RESULTS_DIR);
@@ -275,8 +283,10 @@ void run_speedup_versions() {
         << s_seq.mean / s_fully.mean << "," << s_seq.median / s_fully.median << "," << diff_fully << "\n";
     csv << "pinned," << s_pinned.mean << "," << s_pinned.std << "," << s_pinned.median << ","
         << s_seq.mean / s_pinned.mean << "," << s_seq.median / s_pinned.median << "," << diff_pinned << "\n";
+    csv << "reused," << s_reused.mean << "," << s_reused.std << "," << s_reused.median << ","
+        << s_seq.mean / s_reused.mean << "," << s_seq.median / s_reused.median << "," << diff_reused << "\n";
 
-    if (diff_naive > 1.0 || diff_width > 1.0 || diff_fully > 1.0 || diff_pinned > 1.0)
+    if (diff_naive > 1.0 || diff_width > 1.0 || diff_fully > 1.0 || diff_pinned > 1.0 || diff_reused > 1.0)
         throw std::runtime_error("A CUDA version differs from sequential (max diff > 1)");
 }
 
