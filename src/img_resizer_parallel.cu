@@ -443,3 +443,67 @@ cv::Mat reduce_image_pinned(const cv::Mat& img, int w_target, int h_target, Pinn
 
     return cv::Mat(rows_out, cols_out, CV_8UC3, buf.h_dst).clone();
 }
+
+std::vector<double> get_pinned_times(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf) {
+    const int rows = img.rows, cols_in = img.cols;
+    const int cols_out = w_target, rows_out = h_target;
+
+    const size_t src_bytes = (size_t)rows * cols_in * 3;
+    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+    if (src_bytes > buf.src_cap || tmp_bytes > buf.tmp_cap || dst_bytes > buf.dst_cap)
+        throw std::runtime_error("get_pinned_times: image larger than preallocated buffers");
+
+    const dim3 block(32, 8);
+    const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
+    const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
+
+    cudaEvent_t ev[5];
+    for (int e = 0; e < 5; e++) ev[e] = nullptr;
+    std::vector<double> times;
+
+    try {
+        for (int e = 0; e < 5; e++)
+            cuda_check(cudaEventCreate(&ev[e]), "cudaEventCreate");
+
+        auto t0 = std::chrono::steady_clock::now();
+        cv::Mat h_src_mat(rows, cols_in, CV_8UC3, buf.h_src);
+        img.copyTo(h_src_mat);
+        auto t1 = std::chrono::steady_clock::now();
+        times.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+
+        cuda_check(cudaEventRecord(ev[0]), "cudaEventRecord");
+        cuda_check(cudaMemcpy(buf.d_src, buf.h_src, src_bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+        cuda_check(cudaEventRecord(ev[1]), "cudaEventRecord");
+
+        reduce_width_parallel_naive<<<grid_h, block>>>(buf.d_src, buf.d_tmp, rows, cols_in, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_width_parallel_naive launch");
+        cuda_check(cudaEventRecord(ev[2]), "cudaEventRecord");
+
+        reduce_height_parallel_naive<<<grid_v, block>>>(buf.d_tmp, buf.d_dst, rows, rows_out, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_height_parallel_naive launch");
+        cuda_check(cudaEventRecord(ev[3]), "cudaEventRecord");
+
+        cuda_check(cudaMemcpy(buf.h_dst, buf.d_dst, dst_bytes, cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+        cuda_check(cudaEventRecord(ev[4]), "cudaEventRecord");
+        cuda_check(cudaEventSynchronize(ev[4]), "cudaEventSynchronize");
+
+        for (int e = 0; e < 4; e++) {
+            float ms = 0.f;
+            cuda_check(cudaEventElapsedTime(&ms, ev[e], ev[e + 1]), "cudaEventElapsedTime");
+            times.push_back(ms);
+        }
+
+        auto t2 = std::chrono::steady_clock::now();
+        cv::Mat dst = cv::Mat(rows_out, cols_out, CV_8UC3, buf.h_dst).clone();
+        auto t3 = std::chrono::steady_clock::now();
+        times.push_back(std::chrono::duration<double, std::milli>(t3 - t2).count());
+    } catch (const std::runtime_error& e) {
+        for (int k = 0; k < 5; k++) if (ev[k]) cudaEventDestroy(ev[k]);
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    for (int e = 0; e < 5; e++) cudaEventDestroy(ev[e]);
+    return times;
+}

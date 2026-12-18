@@ -398,3 +398,108 @@ void run_kernel_times(int tile_w, int tile_h) {
     }
     std::cout << std::defaultfloat;
 }
+
+void run_pinned_times() {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<cv::Mat> images;
+    for (const std::string& file : files) {
+        cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
+        if (im.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        images.push_back(im);
+    }
+
+    int max_rows = 0, max_cols = 0;
+    for (const cv::Mat& im : images) {
+        max_rows = std::max(max_rows, im.rows);
+        max_cols = std::max(max_cols, im.cols);
+    }
+    PinnedBuffers buf = create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H);
+
+    std::vector<double> copy_t, h2d_t, kh_t, kv_t, d2h_t, clone_t;
+    std::vector<double> total_t, pipeline_t, h2d_bw;
+    std::vector<double> pageable_h2d_t, pageable_bw, seq_t;
+
+    for (const cv::Mat& img : images) {
+        const double src_bytes = (double)img.rows * img.cols * 3;
+
+        // Warm-up runs, not measured.
+        for (int r = 0; r < WARMUP_RUNS; r++) {
+            get_pinned_times(img, PROFILE_W, PROFILE_H, buf);
+            get_kernel_times(img, PROFILE_W, PROFILE_H, 0, TILE_W, TILE_H);
+            get_time_sequential(img, PROFILE_W, PROFILE_H);
+        }
+
+        // Timed runs.
+        for (int r = 0; r < TIMED_RUNS; r++) {
+            std::vector<double> p = get_pinned_times(img, PROFILE_W, PROFILE_H, buf);
+            copy_t.push_back(p[0]);
+            h2d_t.push_back(p[1]);
+            kh_t.push_back(p[2]);
+            kv_t.push_back(p[3]);
+            d2h_t.push_back(p[4]);
+            clone_t.push_back(p[5]);
+            total_t.push_back(p[0] + p[1] + p[2] + p[3] + p[4] + p[5]);
+            pipeline_t.push_back(p[1] + p[2] + p[3] + p[4]);      // image already in pinned memory
+            h2d_bw.push_back(src_bytes / (p[1] * 1e6));           // GB/s
+
+            std::vector<double> q = get_kernel_times(img, PROFILE_W, PROFILE_H, 0, TILE_W, TILE_H);
+            pageable_h2d_t.push_back(q[0]);
+            pageable_bw.push_back(src_bytes / (q[0] * 1e6));
+
+            seq_t.push_back(get_time_sequential(img, PROFILE_W, PROFILE_H));
+        }
+    }
+
+    free_pinned_buffers(buf);
+
+    const double m_copy = compute_stats(copy_t).median;
+    const double m_h2d = compute_stats(h2d_t).median;
+    const double m_kh = compute_stats(kh_t).median;
+    const double m_kv = compute_stats(kv_t).median;
+    const double m_d2h = compute_stats(d2h_t).median;
+    const double m_clone = compute_stats(clone_t).median;
+    const double m_total = compute_stats(total_t).median;
+    const double m_pipe = compute_stats(pipeline_t).median;
+    const double m_bw = compute_stats(h2d_bw).median;
+    const double m_pg_h2d = compute_stats(pageable_h2d_t).median;
+    const double m_pg_bw = compute_stats(pageable_bw).median;
+    const double m_seq = compute_stats(seq_t).median;
+
+    std::cout << "Pinned version phases on " << files.size() << " DIV2K images -> "
+              << PROFILE_W << "x" << PROFILE_H << " (" << TIMED_RUNS << " runs each, median)\n"
+              << std::fixed << std::setprecision(3)
+              << "  copyTo (host):   " << m_copy << " ms (" << 100.0 * m_copy / m_total << "%)\n"
+              << "  H2D pinned:      " << m_h2d << " ms (" << 100.0 * m_h2d / m_total << "%)  "
+              << std::setprecision(2) << m_bw << " GB/s\n" << std::setprecision(3)
+              << "  kernel H:        " << m_kh * 1000.0 << " us\n"
+              << "  kernel V:        " << m_kv * 1000.0 << " us\n"
+              << "  D2H pinned:      " << m_d2h << " ms\n"
+              << "  clone (host):    " << m_clone << " ms\n"
+              << "  total:           " << m_total << " ms\n"
+              << "  H2D pageable:    " << m_pg_h2d << " ms  "
+              << std::setprecision(2) << m_pg_bw << " GB/s\n"
+              << "  sequential:      " << m_seq << " ms\n"
+              << "  speedup end-to-end (with copyTo):    " << m_seq / m_total << "x\n"
+              << "  speedup pipeline (image in pinned):  " << m_seq / m_pipe << "x\n"
+              << std::defaultfloat;
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/pinned_times.csv");
+    csv << "phase,median_ms\n";
+    csv << "copyTo," << m_copy << "\n";
+    csv << "h2d_pinned," << m_h2d << "\n";
+    csv << "kernel_h," << m_kh << "\n";
+    csv << "kernel_v," << m_kv << "\n";
+    csv << "d2h_pinned," << m_d2h << "\n";
+    csv << "clone," << m_clone << "\n";
+    csv << "total," << m_total << "\n";
+    csv << "pipeline," << m_pipe << "\n";
+    csv << "h2d_pageable," << m_pg_h2d << "\n";
+    csv << "sequential," << m_seq << "\n";
+    csv << "h2d_pinned_gbps," << m_bw << "\n";
+    csv << "h2d_pageable_gbps," << m_pg_bw << "\n";
+}

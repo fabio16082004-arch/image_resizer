@@ -51,4 +51,6 @@ std::vector<double> get_kernel_times(const cv::Mat& img, int w_target, int h_tar
 PinnedBuffers create_pinned_buffers(int max_rows, int max_cols, int w_target, int h_target);
 void free_pinned_buffers(PinnedBuffers& buf);
 cv::Mat reduce_image_pinned(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
+
+std::vector<double> get_pinned_times(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
 #endif // IMG_RESIZER_IMG_RESIZER_H

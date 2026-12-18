@@ -38,6 +38,8 @@ void run_experiment(const std::string& name) {
         run_tile_shapes(tile_w, tile_h);
     } else if (name == "kernel_times") {
         run_kernel_times(128, 2);
+    } else if (name == "pinned_times") {
+        run_pinned_times();
     } else {
         std::cerr << "Experiment not implemented: " << name << "\n";
     }
