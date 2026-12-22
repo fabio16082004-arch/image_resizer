@@ -545,3 +545,62 @@ cv::Mat reduce_image_reused(const cv::Mat& img, int w_target, int h_target, Pinn
 
     return dst;
 }
+
+std::vector<double> get_naive_kernel_times(const cv::Mat& img, int w_target, int h_target,
+                                           int block_w, int block_h) {
+    if (block_w * block_h > 1024)
+        throw std::runtime_error("Block with more than 1024 threads");
+
+    const cv::Mat src = img.isContinuous() ? img : img.clone();
+    const int rows = src.rows, cols_in = src.cols;
+    const int cols_out = w_target, rows_out = h_target;
+
+    const size_t src_bytes = (size_t)rows * cols_in * 3;
+    const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+
+    const dim3 block(block_w, block_h);
+    const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
+    const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
+
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    float *d_tmp = nullptr;
+    cudaEvent_t ev[3];
+    for (int e = 0; e < 3; e++) ev[e] = nullptr;
+    std::vector<double> times;
+
+    try {
+        cuda_check(cudaMalloc(&d_src, src_bytes), "cudaMalloc src");
+        cuda_check(cudaMalloc(&d_tmp, tmp_bytes), "cudaMalloc tmp");
+        cuda_check(cudaMalloc(&d_dst, dst_bytes), "cudaMalloc dst");
+        for (int e = 0; e < 3; e++)
+            cuda_check(cudaEventCreate(&ev[e]), "cudaEventCreate");
+
+        cuda_check(cudaMemcpy(d_src, src.data, src_bytes, cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+
+        cuda_check(cudaEventRecord(ev[0]), "cudaEventRecord");
+        reduce_width_parallel_naive<<<grid_h, block>>>(d_src, d_tmp, rows, cols_in, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_width_parallel_naive launch");
+        cuda_check(cudaEventRecord(ev[1]), "cudaEventRecord");
+
+        reduce_height_parallel_naive<<<grid_v, block>>>(d_tmp, d_dst, rows, rows_out, cols_out);
+        cuda_check(cudaGetLastError(), "reduce_height_parallel_naive launch");
+        cuda_check(cudaEventRecord(ev[2]), "cudaEventRecord");
+        cuda_check(cudaEventSynchronize(ev[2]), "cudaEventSynchronize");
+
+        for (int e = 0; e < 2; e++) {
+            float ms = 0.f;
+            cuda_check(cudaEventElapsedTime(&ms, ev[e], ev[e + 1]), "cudaEventElapsedTime");
+            times.push_back(ms);
+        }
+    } catch (const std::runtime_error& e) {
+        for (int k = 0; k < 3; k++) if (ev[k]) cudaEventDestroy(ev[k]);
+        cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    for (int e = 0; e < 3; e++) cudaEventDestroy(ev[e]);
+    cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
+    return times;
+}

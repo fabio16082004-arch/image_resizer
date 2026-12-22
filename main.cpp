@@ -6,7 +6,8 @@
 
 const std::vector<std::string> EXPERIMENTS = {
     "all", "run_robustness", "speedup_naive", "profile_phases",
-    "speedup_versions", "tile_shapes", "kernel_times", "pinned_times"
+    "speedup_versions", "tile_shapes", "kernel_times", "pinned_times",
+    "diff_img_sizes",
 };
 
 bool is_valid(const std::string& name) {
@@ -40,6 +41,12 @@ void run_experiment(const std::string& name) {
         run_kernel_times(128, 2);
     } else if (name == "pinned_times") {
         run_pinned_times();
+    } else if (name == "diff_img_sizes") {
+        run_diff_img_sizes({256, 512, 1024, 2048, 4096, 8192});
+    } else if (name == "block_sizes") {
+        const std::vector<int> bw = {32, 32, 32, 32, 64, 128, 256, 16, 8};
+        const std::vector<int> bh = { 4, 8, 16, 32, 4, 2, 1, 16, 32};
+        run_block_sizes(bw, bh);
     } else {
         std::cerr << "Experiment not implemented: " << name << "\n";
     }

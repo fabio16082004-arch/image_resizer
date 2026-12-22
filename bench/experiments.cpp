@@ -513,3 +513,151 @@ void run_pinned_times() {
     csv << "h2d_pinned_gbps," << m_bw << "\n";
     csv << "h2d_pageable_gbps," << m_pg_bw << "\n";
 }
+
+cv::Mat make_square(const cv::Mat& img, int n) {
+    const int side = std::min(img.rows, img.cols);
+    const cv::Rect roi((img.cols - side) / 2, (img.rows - side) / 2, side, side);
+    cv::Mat out;
+    const int interp = (n < side) ? cv::INTER_AREA : cv::INTER_LINEAR;
+    cv::resize(img(roi), out, cv::Size(n, n), 0, 0, interp);
+    return out;
+}
+
+int N_SIZE_IMAGES = 20;
+
+void run_diff_img_sizes(const std::vector<int>& sizes) {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_SIZE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<cv::Mat> images;
+    for (const std::string& file : files) {
+        cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
+        if (im.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        images.push_back(im);
+    }
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/size_scaling.csv");
+    csv << "size,megapixels,seq_ms,width_ms,fully_ms,reused_ms,"
+           "speedup_width,speedup_fully,speedup_reused,max_diff\n";
+
+    std::cout << "Size scaling on " << images.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
+              << " (tile " << TILE_W << "x" << TILE_H << ", " << TIMED_RUNS << " runs each, ms)\n";
+
+    const size_t sh_limit = 48 * 1024;
+
+    for (int n : sizes) {
+        const int max_span_col = (TILE_W * n + PROFILE_W - 1) / PROFILE_W + 1;
+        const int max_span_row = (TILE_H * n + PROFILE_H - 1) / PROFILE_H + 1;
+        const size_t sh_h = (size_t)max_span_col * 3 * TILE_H;
+        const size_t sh_v = (size_t)max_span_row * TILE_W * 3 * sizeof(float);
+        const bool width_ok = sh_h <= sh_limit;
+        const bool fully_ok = width_ok && sh_v <= sh_limit;
+
+        std::vector<cv::Mat> squares;
+        for (const cv::Mat& img : images)
+            squares.push_back(make_square(img, n));
+
+        PinnedBuffers buf = create_pinned_buffers(n, n, PROFILE_W, PROFILE_H);
+
+        std::vector<double> seq_t, width_t, fully_t, reused_t;
+
+        for (const cv::Mat& sq : squares) {
+
+            for (int r = 0; r < WARMUP_RUNS; r++) {
+                get_time_sequential(sq, PROFILE_W, PROFILE_H);
+                if (width_ok) get_time_parallel_width_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+                if (fully_ok) get_time_parallel_fully_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H);
+                get_time_parallel_reused(sq, PROFILE_W, PROFILE_H, buf);
+            }
+
+            for (int r = 0; r < TIMED_RUNS; r++) {
+                seq_t.push_back(get_time_sequential(sq, PROFILE_W, PROFILE_H));
+                if (width_ok)
+                    width_t.push_back(get_time_parallel_width_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+                if (fully_ok)
+                    fully_t.push_back(get_time_parallel_fully_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+                reused_t.push_back(get_time_parallel_reused(sq, PROFILE_W, PROFILE_H, buf));
+            }
+        }
+
+        free_pinned_buffers(buf);
+
+        const double m_seq = compute_stats(seq_t).median;
+        const double m_width =compute_stats(width_t).median;
+        const double m_fully = compute_stats(fully_t).median;
+        const double m_reused = compute_stats(reused_t).median;
+        const double mpix = (double)n * n / 1e6;
+
+        std::cout << std::fixed << std::setprecision(2)
+                  << "  " << n << "x" << n << " (" << mpix << " MP)"
+                  << "  sequential: " << m_seq
+                  << "  width tiled: " << m_width << " (" << m_seq / m_width << "x)"
+                  << "  fully tiled: " << m_fully << " (" << m_seq / m_fully << "x)"
+                  << "  reused: " << m_reused << " (" << m_seq / m_reused << "x)"
+                  << (fully_ok ? "" : "  [fully tiled skipped: shared memory > 48 KB]") << "\n"
+                  << std::defaultfloat;
+
+        csv << n << "," << mpix << "," << m_seq << "," << m_width << "," << m_fully << ","
+            << m_reused << "," << m_seq / m_width << "," << m_seq / m_fully << ","
+            << m_seq / m_reused << "\n";
+    }
+}
+
+void run_block_sizes(const std::vector<int>& block_w, const std::vector<int>& block_h) {
+    if (block_w.size() != block_h.size())
+        throw std::runtime_error("block_w and block_h must have the same size");
+
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<cv::Mat> images;
+    for (const std::string& file : files) {
+        cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
+        if (im.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        images.push_back(im);
+    }
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/block_sizes.csv");
+    csv << "block_w,block_h,threads,kernel_h_us,kernel_v_us,kernels_us\n";
+
+    std::cout << "Naive kernels with different block shapes on " << images.size() << " DIV2K images -> "
+              << PROFILE_W << "x" << PROFILE_H << " (" << TIMED_RUNS << " runs each, median)\n";
+
+    for (size_t s = 0; s < block_w.size(); s++) {
+        const int bw = block_w[s], bh = block_h[s];
+        std::vector<double> kh_t, kv_t;
+
+        for (const cv::Mat& img : images) {
+            // Warm-up runs, not measured.
+            for (int r = 0; r < WARMUP_RUNS; r++)
+                get_naive_kernel_times(img, PROFILE_W, PROFILE_H, bw, bh);
+
+            // Timed runs: [kernel H, kernel V] in ms
+            for (int r = 0; r < TIMED_RUNS; r++) {
+                std::vector<double> q = get_naive_kernel_times(img, PROFILE_W, PROFILE_H, bw, bh);
+                kh_t.push_back(q[0]);
+                kv_t.push_back(q[1]);
+            }
+        }
+
+        const double m_kh = compute_stats(kh_t).median * 1000.0;   // us
+        const double m_kv = compute_stats(kv_t).median * 1000.0;
+
+        std::cout << std::fixed << std::setprecision(2)
+                  << "  " << std::setw(3) << bw << "x" << std::setw(2) << bh
+                  << " (" << std::setw(4) << bw * bh << " threads)"
+                  << "  kernel H: " << m_kh << " us"
+                  << "  kernel V: " << m_kv << " us"
+                  << "  total: " << m_kh + m_kv << " us\n"
+                  << std::defaultfloat;
+
+        csv << bw << "," << bh << "," << bw * bh << ","
+            << m_kh << "," << m_kv << "," << m_kh + m_kv << "\n";
+    }
+}
