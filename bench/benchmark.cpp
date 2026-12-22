@@ -114,3 +114,30 @@ double get_time_parallel_reused(const cv::Mat& img, const int& w_target, const i
     return std::chrono::duration<double, std::milli>(t1 - t0).count();
 }
 
+// Total time to resize the whole batch, in ms.
+double get_time_batch_sequential(const std::vector<cv::Mat>& images, const int& w_target, const int& h_target) {
+    auto t0 = std::chrono::steady_clock::now();
+    for (const cv::Mat& img : images) {
+        cv::Mat dst = reduce_image(img, w_target, h_target);
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+double get_time_batch_reused(const std::vector<cv::Mat>& images, const int& w_target, const int& h_target,
+                             PinnedBuffers& buf) {
+    auto t0 = std::chrono::steady_clock::now();
+    for (const cv::Mat& img : images) {
+        cv::Mat dst = reduce_image_reused(img, w_target, h_target, buf);
+    }
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+double get_time_batch_streams(const std::vector<cv::Mat>& images, const int& w_target, const int& h_target,
+                              std::vector<PinnedBuffers>& bufs) {
+    auto t0 = std::chrono::steady_clock::now();
+    std::vector<cv::Mat> dst = reduce_batch_streams(images, w_target, h_target, bufs);
+    auto t1 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+}

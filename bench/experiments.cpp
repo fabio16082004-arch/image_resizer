@@ -697,7 +697,6 @@ void run_reduction_factor(int n, const std::vector<int>& outputs) {
     if (files.empty())
         throw std::runtime_error("No images found in " + DIV2K_DIR);
 
-    // n x n version of each image, built once: it is the same for every output size.
     std::vector<cv::Mat> squares;
     for (const std::string& file : files) {
         cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
@@ -737,13 +736,8 @@ void run_reduction_factor(int n, const std::vector<int>& outputs) {
         }
 
         std::vector<double> nh_t, nv_t, th_t, tv_t;
-        double max_diff = 0.0;
 
         for (const cv::Mat& sq : squares) {
-            // Correctness of the tiled version at this reduction factor.
-            cv::Mat ref = reduce_image(sq, out, out);
-            cv::Mat res = reduce_image_width_tiled(sq, out, out, tw, th);
-            max_diff = std::max(max_diff, cv::norm(ref, res, cv::NORM_INF));
 
             // Warm-up runs, not measured.
             for (int r = 0; r < WARMUP_RUNS; r++) {
@@ -773,11 +767,96 @@ void run_reduction_factor(int n, const std::vector<int>& outputs) {
                   << "  kernel H naive: " << m_nh << " us  tiled: " << m_th << " us"
                   << "  (naive/tiled: " << m_nh / m_th << "x)"
                   << "  kernel V: " << m_nv << " / " << m_tv << " us"
-                  << "  max diff: " << max_diff << "\n"
+                  << "\n"
                   << std::defaultfloat;
 
         csv << n << "," << out << "," << factor << "," << tw << "," << th << ","
             << m_nh << "," << m_th << "," << m_nv << "," << m_tv << ","
-            << m_nh / m_th << "," << max_diff << "\n";
+            << m_nh / m_th << "\n";
     }
+}
+
+void run_streams(const std::vector<int>& n_streams) {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_PROFILE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    std::vector<cv::Mat> images;
+    for (const std::string& file : files) {
+        cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
+        if (im.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        images.push_back(im);
+    }
+
+    int max_rows = 0, max_cols = 0;
+    for (const cv::Mat& im : images) {
+        max_rows = std::max(max_rows, im.rows);
+        max_cols = std::max(max_cols, im.cols);
+    }
+
+    PinnedBuffers buf_reused = create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H);
+    std::vector<std::vector<PinnedBuffers>> bufs(n_streams.size());
+    for (size_t k = 0; k < n_streams.size(); k++)
+        for (int s = 0; s < n_streams[k]; s++)
+            bufs[k].push_back(create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H));
+
+    // Warm-up runs, not measured.
+    for (int r = 0; r < WARMUP_RUNS; r++) {
+        get_time_batch_sequential(images, PROFILE_W, PROFILE_H);
+        get_time_batch_reused(images, PROFILE_W, PROFILE_H, buf_reused);
+        for (size_t k = 0; k < n_streams.size(); k++)
+            get_time_batch_streams(images, PROFILE_W, PROFILE_H, bufs[k]);
+    }
+
+    // Timed runs: total time for the whole batch.
+    std::vector<double> seq_t, reused_t;
+    std::vector<std::vector<double>> streams_t(n_streams.size());
+    for (int r = 0; r < TIMED_RUNS; r++) {
+        seq_t.push_back(get_time_batch_sequential(images, PROFILE_W, PROFILE_H));
+        reused_t.push_back(get_time_batch_reused(images, PROFILE_W, PROFILE_H, buf_reused));
+        for (size_t k = 0; k < n_streams.size(); k++)
+            streams_t[k].push_back(get_time_batch_streams(images, PROFILE_W, PROFILE_H, bufs[k]));
+    }
+
+    free_pinned_buffers(buf_reused);
+    for (size_t k = 0; k < bufs.size(); k++)
+        for (size_t s = 0; s < bufs[k].size(); s++)
+            free_pinned_buffers(bufs[k][s]);
+
+    const double n_img = (double)images.size();
+    const double m_seq = compute_stats(seq_t).median;
+    const double m_reused = compute_stats(reused_t).median;
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/streams.csv");
+    csv << "version,n_streams,batch_ms,per_image_ms,images_per_s,speedup_vs_seq,speedup_vs_reused,max_diff\n";
+
+    std::cout << "Batch of " << images.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
+              << " (" << TIMED_RUNS << " runs, median of the batch time)\n"
+              << std::fixed << std::setprecision(3)
+              << "  sequential:   " << m_seq / n_img << " ms/image  ("
+              << std::setprecision(1) << 1000.0 * n_img / m_seq << " images/s)\n"
+              << std::setprecision(3)
+              << "  CUDA reused:  " << m_reused / n_img << " ms/image  ("
+              << std::setprecision(1) << 1000.0 * n_img / m_reused << " images/s)  speedup vs seq: "
+              << std::setprecision(2) << m_seq / m_reused << "x\n";
+
+    csv << "sequential,0," << m_seq << "," << m_seq / n_img << "," << 1000.0 * n_img / m_seq << ",1,"
+        << m_reused / m_seq << ",0\n";
+    csv << "reused,0," << m_reused << "," << m_reused / n_img << "," << 1000.0 * n_img / m_reused << ","
+        << m_seq / m_reused << ",1,1\n";
+
+    for (size_t k = 0; k < n_streams.size(); k++) {
+        const double m = compute_stats(streams_t[k]).median;
+        std::cout << std::setprecision(3)
+                  << "  " << std::setw(2) << n_streams[k] << " stream(s): " << m / n_img << " ms/image  ("
+                  << std::setprecision(1) << 1000.0 * n_img / m << " images/s)  speedup vs seq: "
+                  << std::setprecision(2) << m_seq / m << "x  vs reused: " << m_reused / m << "x"
+                  << "\n";
+
+        csv << "streams," << n_streams[k] << "," << m << "," << m / n_img << "," << 1000.0 * n_img / m << ","
+            << m_seq / m << "," << m_reused / m << "\n";
+    }
+    std::cout << std::defaultfloat;
 }

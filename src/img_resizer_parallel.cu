@@ -604,3 +604,69 @@ std::vector<double> get_naive_kernel_times(const cv::Mat& img, int w_target, int
     cudaFree(d_src); cudaFree(d_tmp); cudaFree(d_dst);
     return times;
 }
+
+std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, int w_target, int h_target,
+                                          std::vector<PinnedBuffers>& bufs) {
+    const int n_streams = (int)bufs.size();
+    const int n_images = (int)images.size();
+    const int cols_out = w_target, rows_out = h_target;
+    const size_t dst_bytes = (size_t)rows_out * cols_out * 3;
+    const dim3 block(32, 8);
+
+    std::vector<cudaStream_t> streams(n_streams, nullptr);
+    std::vector<int> slot_image(n_streams, -1);   // image currently in flight on each stream
+    std::vector<cv::Mat> results(n_images);
+
+    try {
+        for (int s = 0; s < n_streams; s++)
+            cuda_check(cudaStreamCreate(&streams[s]), "cudaStreamCreate");
+
+        for (int i = 0; i < n_images; i++) {
+            const int s = i % n_streams;
+            PinnedBuffers& b = bufs[s];
+
+            // 1. Wait until stream s has finished its previous image, then collect that result.
+            cuda_check(cudaStreamSynchronize(streams[s]), "cudaStreamSynchronize");
+            if (slot_image[s] >= 0)
+                results[slot_image[s]] = cv::Mat(rows_out, cols_out, CV_8UC3, b.h_dst).clone();
+
+            const cv::Mat& img = images[i];
+            const int rows = img.rows, cols_in = img.cols;
+            const size_t src_bytes = (size_t)rows * cols_in * 3;
+            const size_t tmp_bytes = (size_t)rows * cols_out * 3 * sizeof(float);
+            if (src_bytes > b.src_cap || tmp_bytes > b.tmp_cap || dst_bytes > b.dst_cap)
+                throw std::runtime_error("reduce_batch_streams: image larger than preallocated buffers");
+
+            cv::Mat h_src_mat(rows, cols_in, CV_8UC3, b.h_src);
+            img.copyTo(h_src_mat);
+
+            const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
+            const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
+
+            cuda_check(cudaMemcpyAsync(b.d_src, b.h_src, src_bytes, cudaMemcpyHostToDevice, streams[s]),
+                       "cudaMemcpyAsync H2D");
+            reduce_width_parallel_naive<<<grid_h, block, 0, streams[s]>>>(b.d_src, b.d_tmp, rows, cols_in, cols_out);
+            cuda_check(cudaGetLastError(), "reduce_width_parallel_naive launch");
+            reduce_height_parallel_naive<<<grid_v, block, 0, streams[s]>>>(b.d_tmp, b.d_dst, rows, rows_out, cols_out);
+            cuda_check(cudaGetLastError(), "reduce_height_parallel_naive launch");
+            cuda_check(cudaMemcpyAsync(b.h_dst, b.d_dst, dst_bytes, cudaMemcpyDeviceToHost, streams[s]),
+                       "cudaMemcpyAsync D2H");
+
+            slot_image[s] = i;
+        }
+
+        // Drain: wait for every stream and collect the last results.
+        for (int s = 0; s < n_streams; s++) {
+            cuda_check(cudaStreamSynchronize(streams[s]), "cudaStreamSynchronize");
+            if (slot_image[s] >= 0)
+                results[slot_image[s]] = cv::Mat(rows_out, cols_out, CV_8UC3, bufs[s].h_dst).clone();
+        }
+    } catch (const std::runtime_error& e) {
+        for (int s = 0; s < n_streams; s++) if (streams[s]) cudaStreamDestroy(streams[s]);
+        std::cerr << "CUDA error: " << e.what() << std::endl;
+        throw;
+    }
+
+    for (int s = 0; s < n_streams; s++) cudaStreamDestroy(streams[s]);
+    return results;
+}

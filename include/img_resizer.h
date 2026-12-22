@@ -56,4 +56,6 @@ std::vector<double> get_pinned_times(const cv::Mat& img, int w_target, int h_tar
 cv::Mat reduce_image_reused(const cv::Mat& img, int w_target, int h_target, PinnedBuffers& buf);
 std::vector<double> get_naive_kernel_times(const cv::Mat& img, int w_target, int h_target,
                                            int block_w, int block_h);
+std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, int w_target, int h_target,
+                                          std::vector<PinnedBuffers>& bufs);
 #endif // IMG_RESIZER_IMG_RESIZER_H

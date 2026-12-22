@@ -35,3 +35,9 @@ double get_time_parallel_pinned(const cv::Mat& img, const int& w_target, const i
                                 PinnedBuffers& buf);
 double get_time_parallel_reused(const cv::Mat& img, const int& w_target, const int& h_target,
                                 PinnedBuffers& buf);
+
+double get_time_batch_sequential(const std::vector<cv::Mat>& images, const int& w_target, const int& h_target);
+double get_time_batch_reused(const std::vector<cv::Mat>& images, const int& w_target, const int& h_target, PinnedBuffers& buf);
+double get_time_batch_streams(const std::vector<cv::Mat>& images, const int& w_target, const int& h_target,
+                              std::vector<PinnedBuffers>& bufs);
+
