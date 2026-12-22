@@ -606,7 +606,8 @@ std::vector<double> get_naive_kernel_times(const cv::Mat& img, int w_target, int
 }
 
 std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, int w_target, int h_target,
-                                          std::vector<PinnedBuffers>& bufs) {
+                                          std::vector<PinnedBuffers>& bufs,
+                                          double* copy_ms, double* wait_ms) {
     const int n_streams = (int)bufs.size();
     const int n_images = (int)images.size();
     const int cols_out = w_target, rows_out = h_target;
@@ -616,6 +617,7 @@ std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, in
     std::vector<cudaStream_t> streams(n_streams, nullptr);
     std::vector<int> slot_image(n_streams, -1);   // image currently in flight on each stream
     std::vector<cv::Mat> results(n_images);
+    double copy_acc = 0.0, wait_acc = 0.0;        // CPU time in copyTo and in cudaStreamSynchronize, ms
 
     try {
         for (int s = 0; s < n_streams; s++)
@@ -625,8 +627,10 @@ std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, in
             const int s = i % n_streams;
             PinnedBuffers& b = bufs[s];
 
-            // 1. Wait until stream s has finished its previous image, then collect that result.
+            auto w0 = std::chrono::steady_clock::now();
             cuda_check(cudaStreamSynchronize(streams[s]), "cudaStreamSynchronize");
+            auto w1 = std::chrono::steady_clock::now();
+            wait_acc += std::chrono::duration<double, std::milli>(w1 - w0).count();
             if (slot_image[s] >= 0)
                 results[slot_image[s]] = cv::Mat(rows_out, cols_out, CV_8UC3, b.h_dst).clone();
 
@@ -638,7 +642,10 @@ std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, in
                 throw std::runtime_error("reduce_batch_streams: image larger than preallocated buffers");
 
             cv::Mat h_src_mat(rows, cols_in, CV_8UC3, b.h_src);
+            auto c0 = std::chrono::steady_clock::now();
             img.copyTo(h_src_mat);
+            auto c1 = std::chrono::steady_clock::now();
+            copy_acc += std::chrono::duration<double, std::milli>(c1 - c0).count();
 
             const dim3 grid_h((cols_out + block.x - 1) / block.x, (rows + block.y - 1) / block.y);
             const dim3 grid_v((cols_out + block.x - 1) / block.x, (rows_out + block.y - 1) / block.y);
@@ -655,9 +662,11 @@ std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, in
             slot_image[s] = i;
         }
 
-        // Drain: wait for every stream and collect the last results.
         for (int s = 0; s < n_streams; s++) {
+            auto w0 = std::chrono::steady_clock::now();
             cuda_check(cudaStreamSynchronize(streams[s]), "cudaStreamSynchronize");
+            auto w1 = std::chrono::steady_clock::now();
+            wait_acc += std::chrono::duration<double, std::milli>(w1 - w0).count();
             if (slot_image[s] >= 0)
                 results[slot_image[s]] = cv::Mat(rows_out, cols_out, CV_8UC3, bufs[s].h_dst).clone();
         }
@@ -668,5 +677,7 @@ std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, in
     }
 
     for (int s = 0; s < n_streams; s++) cudaStreamDestroy(streams[s]);
+    if (copy_ms) *copy_ms = copy_acc;
+    if (wait_ms) *wait_ms = wait_acc;
     return results;
 }

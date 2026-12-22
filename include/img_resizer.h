@@ -57,5 +57,6 @@ cv::Mat reduce_image_reused(const cv::Mat& img, int w_target, int h_target, Pinn
 std::vector<double> get_naive_kernel_times(const cv::Mat& img, int w_target, int h_target,
                                            int block_w, int block_h);
 std::vector<cv::Mat> reduce_batch_streams(const std::vector<cv::Mat>& images, int w_target, int h_target,
-                                          std::vector<PinnedBuffers>& bufs);
+                                          std::vector<PinnedBuffers>& bufs,
+                                          double* copy_ms = nullptr, double* wait_ms = nullptr);
 #endif // IMG_RESIZER_IMG_RESIZER_H

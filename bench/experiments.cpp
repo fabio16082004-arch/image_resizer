@@ -794,14 +794,16 @@ void run_streams(const std::vector<int>& n_streams) {
         max_rows = std::max(max_rows, im.rows);
         max_cols = std::max(max_cols, im.cols);
     }
+    const double n_img = (double)images.size();
 
+    // Buffers allocated once, outside the measurements: one set for reused,
+    // and one set per stream for every stream count.
     PinnedBuffers buf_reused = create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H);
     std::vector<std::vector<PinnedBuffers>> bufs(n_streams.size());
     for (size_t k = 0; k < n_streams.size(); k++)
         for (int s = 0; s < n_streams[k]; s++)
             bufs[k].push_back(create_pinned_buffers(max_rows, max_cols, PROFILE_W, PROFILE_H));
 
-    // Warm-up runs, not measured.
     for (int r = 0; r < WARMUP_RUNS; r++) {
         get_time_batch_sequential(images, PROFILE_W, PROFILE_H);
         get_time_batch_reused(images, PROFILE_W, PROFILE_H, buf_reused);
@@ -809,7 +811,6 @@ void run_streams(const std::vector<int>& n_streams) {
             get_time_batch_streams(images, PROFILE_W, PROFILE_H, bufs[k]);
     }
 
-    // Timed runs: total time for the whole batch.
     std::vector<double> seq_t, reused_t;
     std::vector<std::vector<double>> streams_t(n_streams.size());
     for (int r = 0; r < TIMED_RUNS; r++) {
@@ -819,18 +820,31 @@ void run_streams(const std::vector<int>& n_streams) {
             streams_t[k].push_back(get_time_batch_streams(images, PROFILE_W, PROFILE_H, bufs[k]));
     }
 
+    std::vector<double> copy_med(n_streams.size()), wait_med(n_streams.size());
+    for (size_t k = 0; k < n_streams.size(); k++) {
+        std::vector<double> c_t, w_t;
+        for (int r = 0; r < TIMED_RUNS; r++) {
+            double c = 0.0, w = 0.0;
+            reduce_batch_streams(images, PROFILE_W, PROFILE_H, bufs[k], &c, &w);
+            c_t.push_back(c / n_img);
+            w_t.push_back(w / n_img);
+        }
+        copy_med[k] = compute_stats(c_t).median;
+        wait_med[k] = compute_stats(w_t).median;
+    }
+
     free_pinned_buffers(buf_reused);
     for (size_t k = 0; k < bufs.size(); k++)
         for (size_t s = 0; s < bufs[k].size(); s++)
             free_pinned_buffers(bufs[k][s]);
 
-    const double n_img = (double)images.size();
     const double m_seq = compute_stats(seq_t).median;
     const double m_reused = compute_stats(reused_t).median;
 
     fs::create_directories(RESULTS_DIR);
     std::ofstream csv(RESULTS_DIR + "/streams.csv");
-    csv << "version,n_streams,batch_ms,per_image_ms,images_per_s,speedup_vs_seq,speedup_vs_reused,max_diff\n";
+    csv << "version,n_streams,batch_ms,per_image_ms,images_per_s,speedup_vs_seq,speedup_vs_reused,"
+           "copy_ms_per_image,wait_ms_per_image,max_diff\n";
 
     std::cout << "Batch of " << images.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
               << " (" << TIMED_RUNS << " runs, median of the batch time)\n"
@@ -843,9 +857,9 @@ void run_streams(const std::vector<int>& n_streams) {
               << std::setprecision(2) << m_seq / m_reused << "x\n";
 
     csv << "sequential,0," << m_seq << "," << m_seq / n_img << "," << 1000.0 * n_img / m_seq << ",1,"
-        << m_reused / m_seq << ",0\n";
+        << m_reused / m_seq << ",,,0\n";
     csv << "reused,0," << m_reused << "," << m_reused / n_img << "," << 1000.0 * n_img / m_reused << ","
-        << m_seq / m_reused << ",1,1\n";
+        << m_seq / m_reused << ",1,,,1\n";
 
     for (size_t k = 0; k < n_streams.size(); k++) {
         const double m = compute_stats(streams_t[k]).median;
@@ -853,10 +867,11 @@ void run_streams(const std::vector<int>& n_streams) {
                   << "  " << std::setw(2) << n_streams[k] << " stream(s): " << m / n_img << " ms/image  ("
                   << std::setprecision(1) << 1000.0 * n_img / m << " images/s)  speedup vs seq: "
                   << std::setprecision(2) << m_seq / m << "x  vs reused: " << m_reused / m << "x"
-                  << "\n";
+                  << std::setprecision(3) << "  copyTo: " << copy_med[k] << " ms  wait: " << wait_med[k] << " ms"
+                  << std::setprecision(2) << "\n";
 
         csv << "streams," << n_streams[k] << "," << m << "," << m / n_img << "," << 1000.0 * n_img / m << ","
-            << m_seq / m << "," << m_reused / m << "\n";
+            << m_seq / m << "," << m_reused / m << "," << copy_med[k] << "," << wait_med[k] << "\n";
     }
     std::cout << std::defaultfloat;
 }
