@@ -7,7 +7,7 @@
 const std::vector<std::string> EXPERIMENTS = {
     "all", "run_robustness", "speedup_naive", "profile_phases",
     "speedup_versions", "tile_shapes", "kernel_times", "pinned_times",
-    "diff_img_sizes", "block_sizes", "reduction_factor"
+    "diff_img_sizes", "block_sizes", "reduction_factor", "streams"
 };
 
 bool is_valid(const std::string& name) {
@@ -49,6 +49,8 @@ void run_experiment(const std::string& name) {
         run_block_sizes(bw, bh);
     } else if (name == "reduction_factor") {
         run_reduction_factor(8192, {448, 224, 112, 56});
+    } else if (name == "streams") {
+        run_streams({1, 2, 3, 4, 8});
     } else {
         std::cerr << "Experiment not implemented: " << name << "\n";
     }
