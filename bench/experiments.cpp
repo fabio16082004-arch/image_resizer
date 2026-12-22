@@ -525,6 +525,10 @@ cv::Mat make_square(const cv::Mat& img, int n) {
 
 int N_SIZE_IMAGES = 20;
 
+static double median_or_nan(const std::vector<double>& v) {
+    return v.empty() ? NAN : compute_stats(v).median;
+}
+
 void run_diff_img_sizes(const std::vector<int>& sizes) {
     std::vector<std::string> files = list_images(DIV2K_DIR, N_SIZE_IMAGES);
     if (files.empty())
@@ -541,10 +545,12 @@ void run_diff_img_sizes(const std::vector<int>& sizes) {
     fs::create_directories(RESULTS_DIR);
     std::ofstream csv(RESULTS_DIR + "/size_scaling.csv");
     csv << "size,megapixels,seq_ms,width_ms,fully_ms,reused_ms,"
-           "speedup_width,speedup_fully,speedup_reused,max_diff\n";
+           "speedup_width,speedup_fully,speedup_reused,"
+           "kernel_naive_us,kernel_width_us,kernel_fully_us,"
+           "speedup_kernel_naive,speedup_kernel_width,speedup_kernel_fully\n";
 
     std::cout << "Size scaling on " << images.size() << " DIV2K images -> " << PROFILE_W << "x" << PROFILE_H
-              << " (tile " << TILE_W << "x" << TILE_H << ", " << TIMED_RUNS << " runs each, ms)\n";
+              << " (tile " << TILE_W << "x" << TILE_H << ", " << TIMED_RUNS << " runs each, median)\n";
 
     const size_t sh_limit = 48 * 1024;
 
@@ -563,6 +569,7 @@ void run_diff_img_sizes(const std::vector<int>& sizes) {
         PinnedBuffers buf = create_pinned_buffers(n, n, PROFILE_W, PROFILE_H);
 
         std::vector<double> seq_t, width_t, fully_t, reused_t;
+        std::vector<double> kn_t, kw_t, kf_t;   // kernel H + kernel V, in ms
 
         for (const cv::Mat& sq : squares) {
 
@@ -575,34 +582,59 @@ void run_diff_img_sizes(const std::vector<int>& sizes) {
 
             for (int r = 0; r < TIMED_RUNS; r++) {
                 seq_t.push_back(get_time_sequential(sq, PROFILE_W, PROFILE_H));
-                if (width_ok)
-                    width_t.push_back(get_time_parallel_width_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
-                if (fully_ok)
-                    fully_t.push_back(get_time_parallel_fully_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
-                reused_t.push_back(get_time_parallel_reused(sq, PROFILE_W, PROFILE_H, buf));
+
+                // End-to-end: the order of the CUDA versions rotates at every run.
+                for (int v = 0; v < 3; v++) {
+                    const int version = (v + r) % 3;
+                    if (version == 0 && width_ok)
+                        width_t.push_back(get_time_parallel_width_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+                    else if (version == 1 && fully_ok)
+                        fully_t.push_back(get_time_parallel_fully_tiled(sq, PROFILE_W, PROFILE_H, TILE_W, TILE_H));
+                    else if (version == 2)
+                        reused_t.push_back(get_time_parallel_reused(sq, PROFILE_W, PROFILE_H, buf));
+                }
+
+                // Kernels only: [H2D, kernel H, kernel V, D2H]
+                std::vector<double> q = get_kernel_times(sq, PROFILE_W, PROFILE_H, 0, TILE_W, TILE_H);
+                kn_t.push_back(q[1] + q[2]);
+                if (width_ok) {
+                    q = get_kernel_times(sq, PROFILE_W, PROFILE_H, 1, TILE_W, TILE_H);
+                    kw_t.push_back(q[1] + q[2]);
+                }
+                if (fully_ok) {
+                    q = get_kernel_times(sq, PROFILE_W, PROFILE_H, 2, TILE_W, TILE_H);
+                    kf_t.push_back(q[1] + q[2]);
+                }
             }
         }
 
         free_pinned_buffers(buf);
 
-        const double m_seq = compute_stats(seq_t).median;
-        const double m_width =compute_stats(width_t).median;
-        const double m_fully = compute_stats(fully_t).median;
-        const double m_reused = compute_stats(reused_t).median;
+        const double m_seq = median_or_nan(seq_t);
+        const double m_width = median_or_nan(width_t);
+        const double m_fully = median_or_nan(fully_t);
+        const double m_reused = median_or_nan(reused_t);
+        const double m_kn = median_or_nan(kn_t);   // ms
+        const double m_kw = median_or_nan(kw_t);
+        const double m_kf = median_or_nan(kf_t);
         const double mpix = (double)n * n / 1e6;
 
         std::cout << std::fixed << std::setprecision(2)
-                  << "  " << n << "x" << n << " (" << mpix << " MP)"
-                  << "  sequential: " << m_seq
-                  << "  width tiled: " << m_width << " (" << m_seq / m_width << "x)"
-                  << "  fully tiled: " << m_fully << " (" << m_seq / m_fully << "x)"
-                  << "  reused: " << m_reused << " (" << m_seq / m_reused << "x)"
+                  << "  " << n << "x" << n << " (" << mpix << " MP)  sequential: " << m_seq << " ms\n"
+                  << "    end-to-end  width tiled: " << m_width << " ms (" << m_seq / m_width << "x)"
+                  << "  fully tiled: " << m_fully << " ms (" << m_seq / m_fully << "x)"
+                  << "  reused: " << m_reused << " ms (" << m_seq / m_reused << "x)\n"
+                  << "    kernels     naive: " << m_kn * 1000.0 << " us (" << m_seq / m_kn << "x)"
+                  << "  width tiled: " << m_kw * 1000.0 << " us (" << m_seq / m_kw << "x)"
+                  << "  fully tiled: " << m_kf * 1000.0 << " us (" << m_seq / m_kf << "x)"
                   << (fully_ok ? "" : "  [fully tiled skipped: shared memory > 48 KB]") << "\n"
                   << std::defaultfloat;
 
         csv << n << "," << mpix << "," << m_seq << "," << m_width << "," << m_fully << ","
             << m_reused << "," << m_seq / m_width << "," << m_seq / m_fully << ","
-            << m_seq / m_reused << "\n";
+            << m_seq / m_reused << ","
+            << m_kn * 1000.0 << "," << m_kw * 1000.0 << "," << m_kf * 1000.0 << ","
+            << m_seq / m_kn << "," << m_seq / m_kw << "," << m_seq / m_kf << "\n";
     }
 }
 
