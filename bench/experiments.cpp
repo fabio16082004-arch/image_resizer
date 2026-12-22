@@ -691,3 +691,93 @@ void run_block_sizes(const std::vector<int>& block_w, const std::vector<int>& bl
             << m_kh << "," << m_kv << "," << m_kh + m_kv << "\n";
     }
 }
+
+void run_reduction_factor(int n, const std::vector<int>& outputs) {
+    std::vector<std::string> files = list_images(DIV2K_DIR, N_SIZE_IMAGES);
+    if (files.empty())
+        throw std::runtime_error("No images found in " + DIV2K_DIR);
+
+    // n x n version of each image, built once: it is the same for every output size.
+    std::vector<cv::Mat> squares;
+    for (const std::string& file : files) {
+        cv::Mat im = cv::imread(file, cv::IMREAD_COLOR);
+        if (im.empty())
+            throw std::runtime_error("Cannot read image " + file);
+        squares.push_back(make_square(im, n));
+    }
+
+    // Tile candidates for the tiled horizontal kernel, from the largest to the smallest.
+    const std::vector<int> cand_w = {128, 128, 64, 32};
+    const std::vector<int> cand_h = {2, 1, 1, 1};
+    const size_t sh_limit = 48 * 1024;
+
+    fs::create_directories(RESULTS_DIR);
+    std::ofstream csv(RESULTS_DIR + "/reduction_factor.csv");
+    csv << "input,output,factor,tile_w,tile_h,"
+           "naive_h_us,tiled_h_us,naive_v_us,tiled_v_us,ratio_h,max_diff\n";
+
+    std::cout << "Reduction factor on " << squares.size() << " images " << n << "x" << n
+              << " (" << TIMED_RUNS << " runs each, median)\n";
+
+    for (int out : outputs) {
+        // Largest tile whose shared memory fits in 48 KB (same formula as the host functions).
+        int tw = 0, th = 0;
+        for (size_t c = 0; c < cand_w.size(); c++) {
+            const int max_span_col = (cand_w[c] * n + out - 1) / out + 1;
+            const size_t sh_h = (size_t)max_span_col * 3 * cand_h[c];
+            if (sh_h <= sh_limit) {
+                tw = cand_w[c];
+                th = cand_h[c];
+                break;
+            }
+        }
+        if (tw == 0) {
+            std::cout << "  output " << out << ": no tile fits in 48 KB, skipped\n";
+            continue;
+        }
+
+        std::vector<double> nh_t, nv_t, th_t, tv_t;
+        double max_diff = 0.0;
+
+        for (const cv::Mat& sq : squares) {
+            // Correctness of the tiled version at this reduction factor.
+            cv::Mat ref = reduce_image(sq, out, out);
+            cv::Mat res = reduce_image_width_tiled(sq, out, out, tw, th);
+            max_diff = std::max(max_diff, cv::norm(ref, res, cv::NORM_INF));
+
+            // Warm-up runs, not measured.
+            for (int r = 0; r < WARMUP_RUNS; r++) {
+                get_kernel_times(sq, out, out, 0, tw, th);
+                get_kernel_times(sq, out, out, 1, tw, th);
+            }
+
+            // Timed runs: [H2D, kernel H, kernel V, D2H]
+            for (int r = 0; r < TIMED_RUNS; r++) {
+                std::vector<double> q = get_kernel_times(sq, out, out, 0, tw, th);
+                nh_t.push_back(q[1]);
+                nv_t.push_back(q[2]);
+                q = get_kernel_times(sq, out, out, 1, tw, th);
+                th_t.push_back(q[1]);
+                tv_t.push_back(q[2]);
+            }
+        }
+
+        const double m_nh = compute_stats(nh_t).median * 1000.0;   // us
+        const double m_nv = compute_stats(nv_t).median * 1000.0;
+        const double m_th = compute_stats(th_t).median * 1000.0;
+        const double m_tv = compute_stats(tv_t).median * 1000.0;
+        const double factor = (double)n / out;
+
+        std::cout << std::fixed << std::setprecision(2)
+                  << "  " << n << " -> " << out << " (factor " << factor << ", tile " << tw << "x" << th << ")"
+                  << "  kernel H naive: " << m_nh << " us  tiled: " << m_th << " us"
+                  << "  (naive/tiled: " << m_nh / m_th << "x)"
+                  << "  kernel V: " << m_nv << " / " << m_tv << " us"
+                  << "  max diff: " << max_diff << "\n"
+                  << std::defaultfloat;
+
+        csv << n << "," << out << "," << factor << "," << tw << "," << th << ","
+            << m_nh << "," << m_th << "," << m_nv << "," << m_tv << ","
+            << m_nh / m_th << "," << max_diff << "\n";
+    }
+}
