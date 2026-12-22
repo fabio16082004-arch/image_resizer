@@ -634,11 +634,9 @@ void run_block_sizes(const std::vector<int>& block_w, const std::vector<int>& bl
         std::vector<double> kh_t, kv_t;
 
         for (const cv::Mat& img : images) {
-            // Warm-up runs, not measured.
             for (int r = 0; r < WARMUP_RUNS; r++)
                 get_naive_kernel_times(img, PROFILE_W, PROFILE_H, bw, bh);
 
-            // Timed runs: [kernel H, kernel V] in ms
             for (int r = 0; r < TIMED_RUNS; r++) {
                 std::vector<double> q = get_naive_kernel_times(img, PROFILE_W, PROFILE_H, bw, bh);
                 kh_t.push_back(q[0]);

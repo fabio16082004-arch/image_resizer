@@ -7,7 +7,7 @@
 const std::vector<std::string> EXPERIMENTS = {
     "all", "run_robustness", "speedup_naive", "profile_phases",
     "speedup_versions", "tile_shapes", "kernel_times", "pinned_times",
-    "diff_img_sizes",
+    "diff_img_sizes", "block_sizes"
 };
 
 bool is_valid(const std::string& name) {
